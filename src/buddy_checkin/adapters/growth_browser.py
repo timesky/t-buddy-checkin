@@ -179,6 +179,15 @@ class GrowthBrowser:
                     return str(p)
         return None
 
+    def _node(self) -> str | None:
+        """node 路径懒重探：WorkBuddy 升级会换掉内置 node 的版本目录
+        （2026-11-29 实测 22.22.2-6 → 22.23.4-6），构造时缓存的旧路径
+        随即在 daemon 长驻进程里失效，全天五任务都报 file not found。
+        每次使用前校验一次，失效就重新解析，无需重启 daemon。"""
+        if not self.node_bin or not Path(self.node_bin).exists():
+            self.node_bin = self._resolve_node()
+        return self.node_bin
+
     # ---- CDP 基础 -----------------------------------------------------------
     def _http(self, path: str) -> Any:
         import urllib.request
@@ -303,11 +312,12 @@ class GrowthBrowser:
         ws = self._iframe_ws()
         if not ws:
             return False, "growth-center iframe not found"
-        if not self.node_bin or not self.cdp_js.exists():
+        node = self._node()
+        if not node or not self.cdp_js.exists():
             return False, "node / cdp_client.mjs unavailable"
         try:
             proc = subprocess.run(
-                [self.node_bin, str(self.cdp_js), ws, js, str(timeout * 1000)],
+                [node, str(self.cdp_js), ws, js, str(timeout * 1000)],
                 capture_output=True, text=True, timeout=timeout + 5,
             )
         except subprocess.TimeoutExpired:
@@ -341,8 +351,9 @@ class GrowthBrowser:
         env = dict(os.environ)
         path = env.get("PATH") or "/usr/bin:/bin:/usr/sbin:/sbin"
         extra: list[str] = []
-        if self.node_bin:
-            extra.append(str(Path(self.node_bin).parent))
+        node = self._node()
+        if node:
+            extra.append(str(Path(node).parent))
         for p in ("/opt/homebrew/bin", "/usr/local/bin"):
             if p not in path and p not in extra:
                 extra.append(p)
@@ -765,11 +776,12 @@ class GrowthBrowser:
         ws = self._iframe_ws()
         if not ws:
             return False, "growth iframe not open"
-        if not self.node_bin or not self.cdp_input.exists():
+        node = self._node()
+        if not node or not self.cdp_input.exists():
             return False, "node / cdp_input.mjs unavailable"
         try:
             proc = subprocess.run(
-                [self.node_bin, str(self.cdp_input), ws, str(int(x)), str(int(y))],
+                [node, str(self.cdp_input), ws, str(int(x)), str(int(y))],
                 capture_output=True, text=True, timeout=timeout,
             )
         except subprocess.TimeoutExpired:

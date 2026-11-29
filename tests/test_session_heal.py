@@ -394,5 +394,46 @@ class _Cell:
         return self._aria if key == "aria-label" else ""
 
 
+class NodePathHealTests(unittest.TestCase):
+    """WorkBuddy 升级换掉内置 node 版本目录后，daemon 内缓存的旧路径必须自愈
+    （2026-11-29 实测 22.22.2-6 → 22.23.4-6 导致全天五任务 file not found）。"""
+
+    def test_stale_node_path_is_resolved_on_use(self):
+        gb = GrowthBrowser(_cfg())
+        gb.node_bin = "/nonexistent/versions/22.22.2-6/bin/node"
+        gb._resolve_node = lambda: "/new/versions/22.23.4-6/bin/node"
+        self.assertEqual("/new/versions/22.23.4-6/bin/node", gb._node())
+        self.assertEqual("/new/versions/22.23.4-6/bin/node", gb.node_bin)
+
+    def test_valid_node_path_is_not_recomputed(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix="node") as f:
+            gb = GrowthBrowser(_cfg())
+            gb.node_bin = f.name
+            gb._resolve_node = lambda: self.fail("路径有效时不该重解析")
+            self.assertEqual(f.name, gb._node())
+
+    def test_eval_and_input_use_healed_node(self):
+        import subprocess
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".mjs") as f:
+            gb = GrowthBrowser(_cfg())
+            gb.node_bin = "/nonexistent/old/bin/node"
+            gb._resolve_node = lambda: "/new/bin/node"
+            gb._iframe_ws = lambda: "ws://growth"
+            gb.cdp_js = gb.cdp_input = Path(f.name)
+            seen = []
+
+            def fake_run(cmd, **kw):
+                seen.append(cmd[0])
+                return subprocess.CompletedProcess(
+                    cmd, 0, '{"ok":true,"value":true}', "")
+
+            with patch("buddy_checkin.adapters.growth_browser.subprocess.run", fake_run):
+                gb._eval("1+1")
+                gb._input_click(1, 2)
+            self.assertEqual(["/new/bin/node", "/new/bin/node"], seen)
+
+
 if __name__ == "__main__":
     unittest.main()
