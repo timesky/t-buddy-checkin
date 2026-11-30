@@ -311,5 +311,23 @@ class TravelStateTests(unittest.TestCase):
         self.assertEqual(r.data["state"], DONE)
 
 
+class CalendarRenderGuardTests(unittest.TestCase):
+    """月末最后一天没有未来格是正常渲染，不得让 makeup 整日空转
+    （2026-11-30 远端实测 no_future_cells 导致五任务之一永不终态）。"""
+
+    def test_future_cells_not_required_for_render_ok(self):
+        from buddy_checkin.adapters.growth_browser import GrowthBrowser
+        src = GrowthBrowser.CALENDAR_SCAN_JS
+        self.assertNotIn("todoCount >= 1", src)
+        self.assertIn("render_ok: cells.length >= 28 && !!todayCell,", src)
+        self.assertIn("render_reason: (cells.length < 28 ? 'too_few_cells'", src)
+
+    def test_missing_days_python_side_still_guards(self):
+        from buddy_checkin.adapters.growth_browser import GrowthBrowser
+        src = __import__("inspect").getsource(GrowthBrowser.calendar_scan)
+        self.assertIn("missing", src)
+        self.assertIn("render_ok", src)
+
+
 if __name__ == "__main__":
     unittest.main()

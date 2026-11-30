@@ -885,10 +885,12 @@ class GrowthBrowser:
     streak_days: sm ? parseInt(sm[1], 10) : null,
     today_cell: todayCell,
     todo_count: todoCount,
-    render_ok: cells.length >= 28 && !!todayCell && todoCount >= 1,
+    // 2026-11-30 实测：月末最后一天没有未来格（todoCount=0）是正常现象，
+    // 旧判据把它当渲染失败，makeup 整日 no_future_cells 空转。完整性由
+    // cells>=28 + todayCell + Python 侧 missing_days 校验兜底，不再看未来格。
+    render_ok: cells.length >= 28 && !!todayCell,
     render_reason: (cells.length < 28 ? 'too_few_cells'
-      : (!todayCell ? 'no_today_cell'
-      : (todoCount < 1 ? 'no_future_cells' : '')))
+      : (!todayCell ? 'no_today_cell' : ''))
   });
 })()
 """
