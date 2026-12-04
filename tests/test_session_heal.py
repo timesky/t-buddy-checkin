@@ -435,5 +435,41 @@ class NodePathHealTests(unittest.TestCase):
             self.assertEqual(["/new/bin/node", "/new/bin/node"], seen)
 
 
+class CoveredEntryTests(_Base):
+    """入口被客户端弹层遮挡时必须按 Esc 收掉再重试
+    （2026-12-04 远端实测：升级重启后 wb-popover 盖住成长计划入口，
+    ensure_page 整天 no growth entry found）。"""
+
+    def test_covered_entry_presses_escape_then_retries(self):
+        gb = self.gb
+        gb._ab = self.fake_ab
+        calls: list[str] = []
+
+        def fake_click(label, attempts=1):
+            calls.append(label)
+            if len(calls) == 1:
+                return False, ("✗ Element '@e103' is covered by "
+                               "<div.user-menu-section inside div#wb-popover:r19:>")
+            return True, ""
+
+        gb._click_label = fake_click
+        gb._iframe_ws = lambda: "ws://growth"
+        gb._wait_page_ready = lambda timeout=10.0: True
+        r = gb._open_via_labels(["成长计划"])
+        self.assertIsNotNone(r)
+        self.assertTrue(r.ok)
+        self.assertIn(("press", "Escape"), self.ab_calls)
+        self.assertEqual(["成长计划", "成长计划", "立即前往"], calls[:3])
+
+    def test_normal_failure_does_not_press_escape(self):
+        """入口正常点不中（非遮挡）不按 Esc，避免抢用户焦点。"""
+        gb = self.gb
+        gb._ab = self.fake_ab
+        gb._click_label = lambda label, attempts=1: (False, "not found")
+        r = gb._open_via_labels(["成长计划"])
+        self.assertIsNone(r)
+        self.assertNotIn(("press", "Escape"), self.ab_calls)
+
+
 if __name__ == "__main__":
     unittest.main()

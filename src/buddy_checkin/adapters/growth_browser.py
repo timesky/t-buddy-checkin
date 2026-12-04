@@ -529,6 +529,14 @@ class GrowthBrowser:
         clicked_any = False
         for label in labels:
             ok, detail = self._click_label(label)
+            if not ok and "covered by" in str(detail):
+                # 2026-12-04 远端实测：客户端升级重启后恢复了 user-menu 弹层
+                # （div#wb-popover），侧栏「成长计划」入口全被遮挡，ensure_page
+                # 整天 no growth entry。先按 Esc 收掉最上层弹层再重试一次；
+                # 无遮挡时不触发，向后兼容旧版客户端。
+                self._ab("press", "Escape", timeout=30)
+                time.sleep(0.8)
+                ok, detail = self._click_label(label)
             if not ok:
                 fails.append(f"{label}: {detail}")
                 continue
