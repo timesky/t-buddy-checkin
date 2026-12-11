@@ -471,5 +471,35 @@ class CoveredEntryTests(_Base):
         self.assertNotIn(("press", "Escape"), self.ab_calls)
 
 
+class TabSwitchTests(_Base):
+    """全局搜索等辅助窗口抢占活跃 tab 时，必须切回主窗口 t1
+    （2026-12-11 本机实测：t1 存在但活跃的是 t2，snapshot 全是搜索面板）。"""
+
+    def test_active_t1_returns_without_switch(self):
+        gb = self.gb
+        gb._ab = lambda *a, timeout=60: (
+            0, "  [t1] WorkBuddy - file://...\n→ [t1] WorkBuddy - file://...")
+        self.assertTrue(gb._ensure_connected())
+        self.assertNotIn(("tab", "t1"), self.ab_calls)
+
+    def test_inactive_t1_switches_back(self):
+        gb = self.gb
+        seen: list[tuple] = []
+
+        def fake_ab(*a, timeout=60):
+            seen.append(a)
+            if a == ("tab",):
+                return 0, ("→ [t2] global-search - file://...\n"
+                           "  [t1] WorkBuddy - file://...")
+            if a == ("tab", "t1"):
+                return 0, "✓ WorkBuddy"
+            return 0, ""
+
+        gb._ab = fake_ab
+        self.assertTrue(gb._ensure_connected())
+        self.assertIn(("tab", "t1"), seen)
+        self.assertNotIn(("connect", "9222"), seen)
+
+
 if __name__ == "__main__":
     unittest.main()

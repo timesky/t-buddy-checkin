@@ -11,6 +11,21 @@
 
 只记「行为/判据发生变化」和「踩过的坑」，不记纯重构。
 
+## 2026-12-11 · 辅助窗口抢占活跃 tab：必须切回主窗口 t1
+
+- **现象**：12-10 本机签到成功但 exchange/makeup/lottery/travel 全日报
+  `snapshot has no button "成长计划"`，daemon 连续 3 轮看不到 WorkBuddy 窗口
+  就自杀重启，重启后仍复现，全天 100+ 次空转。
+- **根因**：用户打开了 WorkBuddy「全局搜索」辅助窗口，CDP 多出一个 page
+  target，agent-browser 活跃 tab 停在 t2（搜索面板）。旧 `_ensure_connected`
+  判据 `"t1" in out` 只查 t1 **存在**、不查是否**活跃**，误判连接正常，
+  后续所有 snapshot 都在搜索面板上找入口。
+- **修复**：判据改为 `→ [t1]`（活跃标记）；t1 存在但非活跃时执行
+  `agent-browser tab t1` 切回主窗口，无需重新 connect。
+- **兼容性**：仅依赖 agent-browser 既有的 `tab t1` 命令，兼容 5.11.x / 5.12.x，
+  无配置/API 破坏，不需要迁移，未打不兼容 tag。
+- **教训**：CDP 可达 ≠ 连对窗口；多 target 场景下必须校验活跃 tab。
+
 ## 2026-12-04 · 客户端弹层遮挡入口：Esc 收层后重试
 
 - **现象**：12-04 远端全天五任务 pending。客户端升级重启后恢复了一个

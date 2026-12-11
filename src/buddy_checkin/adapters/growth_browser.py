@@ -373,15 +373,24 @@ class GrowthBrowser:
         return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
     def _ensure_connected(self, attempts: int = 2) -> bool:
-        """复用已有 tab，必要时重新 connect。
+        """复用已有 tab，必要时重新 connect 或切回主窗口 tab。
 
         2026-11-12 实测：会话被其它 agent-browser 进程抢占时 `tab` 会瞬时失败，
-        重试一次即可恢复，不必把整轮任务判成失败。
+        重试一次即可恢复。
+        2026-12-11 实测：用户打开 WorkBuddy「全局搜索」等辅助窗口时，CDP 会多出
+        一个 page target，agent-browser 把活跃 tab 停在那上面（→ [t2]），
+        snapshot 全是搜索面板，找不到「成长计划」；t1 明明还在却因为旧判据
+        `"t1" in out` 只查存在、不查活跃而误判连接正常。这里显式切回 t1。
         """
         for i in range(attempts):
             code, out = self._ab("tab", timeout=30)
-            if code == 0 and "t1" in out:
+            if code == 0 and "→ [t1]" in out:
                 return True
+            if code == 0 and "t1" in out:
+                # t1 存在但不是当前 tab（被全局搜索等辅助窗口抢占）
+                code2, _ = self._ab("tab", "t1", timeout=30)
+                if code2 == 0:
+                    return True
             code, _ = self._ab("connect", str(self.port), timeout=60)
             if code == 0:
                 return True
