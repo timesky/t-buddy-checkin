@@ -493,8 +493,14 @@ class FuelCard:
                 return False, st, why
         return False, st, "rollover_timeout"
 
-    def claim(self, wait_sec: float = 25.0) -> ActionResult:
-        """点浮层「立即领取」完成今日签到，用服务端元数据确认。"""
+    def claim(self, wait_sec: float = 25.0, skip_already: bool = False) -> ActionResult:
+        """点浮层「立即领取」完成今日签到，用服务端元数据确认。
+
+        skip_already=True：跳过 already 短路，即使判据说已签也再点一次按钮。
+        2026-12-16 假成功：5.12.3+ 服务端不下发 checkin_dates，判据退化
+        bool_fallback 后浮层乐观态会把假成功锁死成 already，永远不再点击；
+        Actions 层用日历交叉验证推翻乐观态后，需要这条通路强制重签。
+        """
         st = self.status(refresh=True)
         reopen = "not_needed"
         if not st.get("ok"):
@@ -516,7 +522,7 @@ class FuelCard:
                     f"cannot read checkin status: {st.get('reason') or st.get('refresh_error')}",
                     {"confirmed": False, "source": "fuel-card", "reopen": reopen})
         done, why = self.judge_checked_today(st)
-        if done:
+        if done and not skip_already:
             return self._already(st, why)
         if why == "today_missing" and st.get("today_checked_in"):
             # 服务端还没翻日：昨天的 true 残留，不能据此记 done

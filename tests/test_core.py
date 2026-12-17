@@ -60,12 +60,18 @@ class FakeFuel:
     def __init__(self, confirmed: bool = True):
         self.confirmed = confirmed
         self.claim_calls = 0
+        self.claim_args: list[dict] = []
+        # 5.12.3+ 判据：checkin_dates 不下发时 judge=bool_fallback（乐观态）
+        self.judge: str | None = None
 
-    def claim(self):
+    def claim(self, wait_sec: float = 25.0, skip_already: bool = False):
         self.claim_calls += 1
+        self.claim_args.append({"skip_already": skip_already})
         if self.confirmed:
-            return ActionResult(True, "checkin", "claimed: 领取成功",
-                                {"confirmed": True, "source": "fuel-card"})
+            data = {"confirmed": True, "source": "fuel-card"}
+            if self.judge:
+                data["judge"] = self.judge
+            return ActionResult(True, "checkin", "claimed: 领取成功", data)
         return ActionResult(False, "checkin", "fuel card not rendered",
                             {"confirmed": False, "source": "fuel-card"})
 
@@ -672,6 +678,87 @@ class FreeModelGuardTests(unittest.TestCase):
         for v in ("true", "yes", "on"):
             with patch.dict(os.environ, {"BUDDY_FREE_MODEL": v}):
                 self.assertEqual(cli.preflight_model_check(self._cfg(True)), 0)
+
+
+class CalendarCrossCheckTests(ActionsTests):
+    """bool_fallback 乐观态必须过日历交叉验证（2026-12-16 假成功漏签一整天：
+    浮层 claimed=True、streak 连续递增，服务端日历却是缺口，夜检同判据被骗，
+    次日 makeup 才暴露且补登卡已用完）。"""
+
+    def _fake_growth(self, today_checked: bool, render_ok: bool = True):
+        class _G:
+            def calendar_scan(self):
+                return {"render_ok": render_ok, "today_checked": today_checked,
+                        "checked_days": ["2026-12-17"] if today_checked else [],
+                        "past_unchecked": []}
+        return _G()
+
+    def test_bool_fallback_plus_calendar_true_stays_done(self):
+        fuel = FakeFuel()
+        fuel.judge = "bool_fallback"
+        growth = self._fake_growth(today_checked=True)
+        actions = Actions(self.cfg, self.state, None, growth=growth, fuel=fuel)
+        r = actions.daily_checkin()
+        self.assertTrue(r.ok)
+        self.assertEqual("confirmed", r.data.get("calendar_cross"))
+        self.assertEqual(self.state.kv_get("last_checkin_day"), day_key())
+
+    def test_bool_fallback_plus_calendar_false_overrides(self):
+        """乐观态 claimed=True 但日历说没签：绝不写账本，改判 pending。"""
+        fuel = FakeFuel()
+        fuel.judge = "bool_fallback"
+        growth = self._fake_growth(today_checked=False)
+        actions = Actions(self.cfg, self.state, None, growth=growth, fuel=fuel)
+        r = actions.daily_checkin()
+        self.assertFalse(r.ok)
+        self.assertEqual("calendar_says_not_checked", r.data.get("calendar_cross"))
+        self.assertIsNone(self.state.kv_get("last_checkin_day"))
+        # 乐观态被推翻后必须强制重签（绕过 already 短路）
+        self.assertEqual([{"skip_already": False}, {"skip_already": True}],
+                         fuel.claim_args)
+
+    def test_bool_fallback_reclick_calendar_true_recovers(self):
+        """重签后日历确认已签：恢复 done 并写账本。"""
+        fuel = FakeFuel()
+        fuel.judge = "bool_fallback"
+        growth = self._fake_growth(today_checked=False)
+        actions = Actions(self.cfg, self.state, None, growth=growth, fuel=fuel)
+        orig_scan = growth.calendar_scan
+        scans = {"n": 0}
+
+        def flip_scan():
+            scans["n"] += 1
+            if scans["n"] >= 2:
+                return {"render_ok": True, "today_checked": True,
+                        "checked_days": ["2026-12-17"], "past_unchecked": []}
+            return orig_scan()
+
+        growth.calendar_scan = flip_scan
+        r = actions.daily_checkin()
+        self.assertTrue(r.ok)
+        self.assertEqual("confirmed", r.data.get("calendar_cross"))
+        self.assertEqual(self.state.kv_get("last_checkin_day"), day_key())
+
+    def test_date_in_dates_never_cross_checks(self):
+        """date_in_dates 权威判据不触发日历交叉验证。"""
+        fuel = FakeFuel()
+        fuel.judge = "date_in_dates"
+        growth = self._fake_growth(today_checked=False)  # 若误触发会推翻
+        actions = Actions(self.cfg, self.state, None, growth=growth, fuel=fuel)
+        r = actions.daily_checkin()
+        self.assertTrue(r.ok)
+        self.assertIsNone(r.data.get("calendar_cross"))
+
+    def test_scan_incomplete_keeps_original_verdict(self):
+        """日历扫不到时不降级原判（避免误伤真成功）。"""
+        fuel = FakeFuel()
+        fuel.judge = "bool_fallback"
+        growth = self._fake_growth(today_checked=False, render_ok=False)
+        actions = Actions(self.cfg, self.state, None, growth=growth, fuel=fuel)
+        r = actions.daily_checkin()
+        self.assertTrue(r.ok)
+        self.assertEqual("scan_incomplete", r.data.get("calendar_cross"))
+        self.assertEqual(self.state.kv_get("last_checkin_day"), day_key())
 
 
 if __name__ == "__main__":

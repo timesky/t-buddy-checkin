@@ -79,6 +79,39 @@ class Actions:
 
 
     # ---- 1. 每日签到（点左下角浮层的「立即领取」，服务端状态确认） ----------
+    def _cross_check_calendar(self, result: ActionResult) -> ActionResult:
+        """bool_fallback 判据的日历交叉验证（5.12.3+ 服务端不下发
+        checkin_dates，浮层 claimed/already 是前端乐观态）。
+
+        2026-12-16 假成功事故：浮层 claimed=True、streak 连续递增，但服务端
+        日历 12-16 是缺口，22:00 夜检同判据同样被骗，次日 makeup 才暴露且
+        补登卡已用完。成长中心日历是服务端权威渲染（makeup 一直用它）：
+        - 日历确认已签 → 维持 done；
+        - 日历显示未签 → 推翻乐观态改判 pending（绝不写账本）；
+        - 日历扫不到 → 不降级原判，如实记录交给后续轮。
+        """
+        if self.growth is None:
+            result.data["calendar_cross"] = "no_growth"
+            return result
+        try:
+            scan = self.growth.calendar_scan()
+        except Exception:
+            result.data["calendar_cross"] = "scan_error"
+            return result
+        if not scan.get("render_ok"):
+            result.data["calendar_cross"] = "scan_incomplete"
+            return result
+        if scan.get("today_checked"):
+            result.data["calendar_cross"] = "confirmed"
+            return result
+        result.data["confirmed"] = False
+        result.data["calendar_cross"] = "calendar_says_not_checked"
+        result.data["state"] = PENDING
+        result.ok = False
+        result.detail = (f"{result.detail} | calendar cross-check: today NOT "
+                         "checked on growth calendar; optimistic verdict overridden")
+        return result
+
     def daily_checkin(self) -> ActionResult:
         if not self.cfg["daily_checkin"]["enabled"]:
             return ActionResult(True, "checkin", "disabled",
@@ -88,6 +121,20 @@ class Actions:
                                 "fuel card channel not configured (set [growth].enabled=true)",
                                 {"confirmed": False, "state": PENDING})
         result = self.fuel.claim()
+        if result.ok and result.data.get("confirmed"):
+            if result.data.get("judge") == "bool_fallback":
+                result = self._cross_check_calendar(result)
+                if not (result.ok and result.data.get("confirmed")):
+                    # 乐观态被日历推翻：强制重签一次（绕过 already 短路），
+                    # 点完再交叉验证一次；服务端幂等，多点无害。
+                    retry = self.fuel.claim(skip_already=True)
+                    if retry.ok and retry.data.get("confirmed"):
+                        if retry.data.get("judge") == "bool_fallback":
+                            retry = self._cross_check_calendar(retry)
+                    if retry.ok and retry.data.get("confirmed"):
+                        result = retry
+                    else:
+                        result.data["reclick"] = "attempted"
         if result.ok and result.data.get("confirmed"):
             self.state.claim_once("checkin", "daily")
             self.state.kv_set("last_checkin_day", day_key())
