@@ -784,5 +784,68 @@ class CalendarCrossCheckTests(ActionsTests):
                          fuel.claim_args)
 
 
+class UncertainRetryIntervalTests(SchedulerTests):
+    """用户政策（2026-12-20）：未 100% 确认成功的任务不许长推迟——最多每
+    3 小时复查一次；100% 确认（如 travel 派遣倒计时）才允许任务自定推迟。"""
+
+    def test_daily_checkin_uncertain_reports_retry_after_3h(self):
+        """日历推翻乐观态后必须自报 retry_after=10800（3 小时复查）。"""
+        fuel = FakeFuel()
+        fuel.judge = "bool_fallback"
+        growth = CalendarCrossCheckTests._fake_growth(self, today_checked=False)
+        actions = Actions(self.cfg, self.state, None, growth=growth, fuel=fuel)
+        r = actions.daily_checkin()
+        self.assertFalse(r.ok)
+        self.assertEqual(10800, r.data.get("retry_after"))
+
+    def test_scheduler_honors_retry_after_within_3h_cap(self):
+        """PENDING + retry_after 时 scheduler 用它排下次检查，封顶 3 小时。"""
+
+        class _Uncertain(FakeActions):
+            def __init__(self):
+                super().__init__()
+                self.states["checkin"] = "pending"
+
+            def daily_checkin(self):
+                state = self._r("checkin")
+                return ActionResult(False, "checkin", "uncertain",
+                                    {"confirmed": False, "state": state,
+                                     "retry_after": 10800})
+
+        self.actions = _Uncertain()
+        self.scheduler = self._sched()
+        state, _, next_at = self.scheduler.run_task("checkin")
+        self.assertEqual("pending", state)
+        self.assertAlmostEqual(self.fixed_now + 10800, next_at, delta=1)
+
+    def test_scheduler_caps_retry_after_over_3h(self):
+        """retry_after 超过 3 小时也要封顶——未确认不许长推迟。"""
+
+        class _OverConfident(FakeActions):
+            def __init__(self):
+                super().__init__()
+                self.states["checkin"] = "pending"
+
+            def daily_checkin(self):
+                state = self._r("checkin")
+                return ActionResult(False, "checkin", "uncertain",
+                                    {"confirmed": False, "state": state,
+                                     "retry_after": 86400})
+
+        self.actions = _OverConfident()
+        self.scheduler = self._sched()
+        state, _, next_at = self.scheduler.run_task("checkin")
+        self.assertEqual("pending", state)
+        self.assertAlmostEqual(self.fixed_now + 10800, next_at, delta=1)
+
+    def test_confirmed_travel_due_still_honored(self):
+        """100% 确认的推迟（travel 派遣真实倒计时）不受 3 小时上限约束。"""
+        self.actions.travel_due_at = self.fixed_now + 7200
+        self.actions.states["travel"] = "pending"
+        state, _, next_at = self.scheduler.run_task("travel")
+        self.assertEqual("pending", state)
+        self.assertAlmostEqual(self.fixed_now + 7200, next_at, delta=1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

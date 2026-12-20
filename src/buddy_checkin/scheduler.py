@@ -126,6 +126,16 @@ class Scheduler:
                 except (TypeError, ValueError):
                     next_at = None
         if next_at is None:
+            retry_after = data.get("retry_after")
+            if state == PENDING and retry_after is not None:
+                # 用户政策（2026-12-20）：未 100% 确认成功的任务不许进入长推迟，
+                # 最多每 3 小时复查一次（上限 10800s），避免漏签；任务可自报
+                # 更短间隔，但不得超过上限。
+                try:
+                    next_at = self.now() + min(float(retry_after), 10800.0)
+                except (TypeError, ValueError):
+                    next_at = None
+        if next_at is None:
             next_at = self.now() + self._backoff(rec.attempts)
         logger.info("%s: %s retry in %.0fs (%s)", name, state, next_at - self.now(),
                     result.detail[:120])

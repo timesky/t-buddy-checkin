@@ -155,6 +155,10 @@ class Actions:
                         result = retry
                     else:
                         result.data["reclick"] = "attempted"
+                        # 用户政策（2026-12-20）：未 100% 确认成功不许进入长
+                        # 推迟/静默；不确定时由 scheduler 按 retry_after 复查
+                        # （上限 3 小时），确保漏签当天必然被反复重试。
+                        result.data["retry_after"] = 10800
         if result.ok and result.data.get("confirmed"):
             self.state.claim_once("checkin", "daily")
             self.state.kv_set("last_checkin_day", day_key())
