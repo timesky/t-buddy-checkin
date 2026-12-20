@@ -85,21 +85,41 @@ class Actions:
 
         2026-12-16 假成功事故：浮层 claimed=True、streak 连续递增，但服务端
         日历 12-16 是缺口，22:00 夜检同判据同样被骗，次日 makeup 才暴露且
-        补登卡已用完。成长中心日历是服务端权威渲染（makeup 一直用它）：
-        - 日历确认已签 → 维持 done；
-        - 日历显示未签 → 推翻乐观态改判 pending（绝不写账本）；
-        - 日历扫不到 → 不降级原判，如实记录交给后续轮。
+        补登卡已用完。成长中心日历是服务端权威渲染（makeup 一直用它）。
+
+        2026-12-19 二次事故修订：首版在「日历扫不到」时采取不降级原判的
+        宽容策略，但 00:00 签到时成长中心页几乎必然关着，calendar_scan 纯
+        eval 必然 eval_failed → scan_incomplete → 假成功天天溜过（12-19
+        再漏一天）。修订为「证据不足就当作没签」：先 ensure_page 开页，
+        开页失败或扫描不完整都改判 pending 并强制重签；宁可多试，不可漏签。
         """
         if self.growth is None:
             result.data["calendar_cross"] = "no_growth"
             return result
         try:
+            opened = self.growth.ensure_page()
+            if not opened.ok:
+                result.data["confirmed"] = False
+                result.data["calendar_cross"] = "page_open_failed"
+                result.data["state"] = PENDING
+                result.ok = False
+                result.detail = f"{result.detail} | calendar cross-check: {opened.detail}"
+                return result
             scan = self.growth.calendar_scan()
         except Exception:
+            result.data["confirmed"] = False
             result.data["calendar_cross"] = "scan_error"
+            result.data["state"] = PENDING
+            result.ok = False
+            result.detail = f"{result.detail} | calendar cross-check: scan_error"
             return result
         if not scan.get("render_ok"):
-            result.data["calendar_cross"] = "scan_incomplete"
+            result.data["confirmed"] = False
+            result.data["calendar_cross"] = f"scan_incomplete:{scan.get('render_reason')}"
+            result.data["state"] = PENDING
+            result.ok = False
+            result.detail = (f"{result.detail} | calendar cross-check: "
+                             f"not fully rendered ({scan.get('render_reason')}); treat as unchecked")
             return result
         if scan.get("today_checked"):
             result.data["calendar_cross"] = "confirmed"

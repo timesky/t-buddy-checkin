@@ -681,15 +681,21 @@ class FreeModelGuardTests(unittest.TestCase):
 
 
 class CalendarCrossCheckTests(ActionsTests):
-    """bool_fallback 乐观态必须过日历交叉验证（2026-12-16 假成功漏签一整天：
+    """bool_fallback 乐观态必须过日历交叉验证（2026-12-16/12-19 两次假成功漏签：
     浮层 claimed=True、streak 连续递增，服务端日历却是缺口，夜检同判据被骗，
     次日 makeup 才暴露且补登卡已用完）。"""
 
-    def _fake_growth(self, today_checked: bool, render_ok: bool = True):
+    def _fake_growth(self, today_checked: bool, render_ok: bool = True,
+                     page_open: bool = True):
         class _G:
+            def ensure_page(self):
+                return ActionResult(True, "growth_open", "opened") if page_open \
+                    else ActionResult(False, "growth_open", "no growth entry found")
+
             def calendar_scan(self):
                 return {"render_ok": render_ok, "today_checked": today_checked,
-                        "checked_days": ["2026-12-17"] if today_checked else [],
+                        "render_reason": "" if render_ok else "eval_failed",
+                        "checked_days": ["2026-12-20"] if today_checked else [],
                         "past_unchecked": []}
         return _G()
 
@@ -730,7 +736,7 @@ class CalendarCrossCheckTests(ActionsTests):
             scans["n"] += 1
             if scans["n"] >= 2:
                 return {"render_ok": True, "today_checked": True,
-                        "checked_days": ["2026-12-17"], "past_unchecked": []}
+                        "checked_days": ["2026-12-20"], "past_unchecked": []}
             return orig_scan()
 
         growth.calendar_scan = flip_scan
@@ -749,16 +755,33 @@ class CalendarCrossCheckTests(ActionsTests):
         self.assertTrue(r.ok)
         self.assertIsNone(r.data.get("calendar_cross"))
 
-    def test_scan_incomplete_keeps_original_verdict(self):
-        """日历扫不到时不降级原判（避免误伤真成功）。"""
+    def test_scan_incomplete_treats_as_unchecked(self):
+        """修订（2026-12-19 二次事故）：00:00 成长中心页几乎必然关着，
+        scan_incomplete 若宽容放行，假成功天天溜过。必须改判 pending
+        并强制重签——宁可多试，不可漏签。"""
         fuel = FakeFuel()
         fuel.judge = "bool_fallback"
         growth = self._fake_growth(today_checked=False, render_ok=False)
         actions = Actions(self.cfg, self.state, None, growth=growth, fuel=fuel)
         r = actions.daily_checkin()
-        self.assertTrue(r.ok)
-        self.assertEqual("scan_incomplete", r.data.get("calendar_cross"))
-        self.assertEqual(self.state.kv_get("last_checkin_day"), day_key())
+        self.assertFalse(r.ok)
+        self.assertTrue(str(r.data.get("calendar_cross", "")).startswith("scan_incomplete"))
+        self.assertIsNone(self.state.kv_get("last_checkin_day"))
+        self.assertEqual([{"skip_already": False}, {"skip_already": True}],
+                         fuel.claim_args)
+
+    def test_page_open_failed_treats_as_unchecked(self):
+        """成长中心页打不开：同样证据不足当作没签，pending + 强制重签。"""
+        fuel = FakeFuel()
+        fuel.judge = "bool_fallback"
+        growth = self._fake_growth(today_checked=False, page_open=False)
+        actions = Actions(self.cfg, self.state, None, growth=growth, fuel=fuel)
+        r = actions.daily_checkin()
+        self.assertFalse(r.ok)
+        self.assertEqual("page_open_failed", r.data.get("calendar_cross"))
+        self.assertIsNone(self.state.kv_get("last_checkin_day"))
+        self.assertEqual([{"skip_already": False}, {"skip_already": True}],
+                         fuel.claim_args)
 
 
 if __name__ == "__main__":
