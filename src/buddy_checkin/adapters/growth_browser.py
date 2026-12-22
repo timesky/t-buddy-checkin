@@ -479,28 +479,21 @@ class GrowthBrowser:
 })()
 """
 
-    def _refresh_if_stale(self, timeout: float = 30.0) -> bool:
-        """前端日历停在昨天（跨天不自动刷新）时重载 iframe 重取数据。
+    def _reload_iframe(self, timeout: float = 30.0) -> bool:
+        """无条件重载成长中心 iframe 并等待恢复（用户要求，2026-12-20）。
 
-        2026-11-23 两台机器实际事故：成长中心 SPA 跨天后不会自动重取数据。
-        旧渲染下 makeup 的 is-today→day 映射把今天格子顶掉，整日报
-        `missing_days=[昨天]` 永远 pending；travel 读到昨天遗留的
-        「明天再来」误判派遣次数用完，全天没派出、没领奖。
-        唯一可靠的解法：发现 is-today 日号与真实日期不一致就
-        location.reload() 重载 iframe（只重载 iframe，不动客户端主窗口）。
-        返回是否执行了重载并恢复新鲜。
+        背景：SPA 跨天不重取数据（11-23 事故）、同天内连登数字/奖励到账
+        显示也会延迟（12-21「本月已连登1天」vs 实际 2 天）——凡是基于旧
+        渲染的检查都可能读到与真实状态不一致的文字。用户要求：每次检查
+        都 reload，不判断新旧，杜绝一切文字不一致。
+        只重载 iframe，不动客户端主窗口。返回是否恢复可查询状态。
         """
-        ok, val = self._eval(self.FRESHNESS_JS, timeout=10)
-        if not ok or not isinstance(val, dict) or val.get("stale") is not True:
-            return False
-        # reload 会让本次 eval 连接随导航中断，结果无需关心；失败也不阻塞，
-        # 下轮任务自检会再走一遍这个函数。
         self._eval("location.reload(); 'reloading'", timeout=5)
         deadline = time.time() + timeout
         while time.time() < deadline:
             time.sleep(1.0)
             ok, val = self._eval(self.FRESHNESS_JS, timeout=10)
-            if ok and isinstance(val, dict) and val.get("stale") is not True:
+            if ok and isinstance(val, dict):
                 return True
         return False
 
@@ -518,7 +511,7 @@ class GrowthBrowser:
           渲染当天数据）；这是每天 00:00 签到成功后的固定动作，客户端此刻
           通常无人操作。
         - force=False：iframe 没开就跳过，绝不为刷新而打开页面。
-        - iframe 已开：只在新鲜度判定过期时才 reload（复用 _refresh_if_stale）。
+        - iframe 已开：无条件 reload（用户要求每次检查都重载，杜绝旧渲染）。
         - 失败不抛异常，不影响签到结果；下轮自检会再校一次新鲜度。
         返回是否保证了页面新鲜（打开/重载成功，或本就新鲜）。
         """
@@ -527,8 +520,8 @@ class GrowthBrowser:
                 return False
             r = self.ensure_page()
             return bool(r.ok)
-        # 已打开：只在过期时重载，避免无意义的整页刷新
-        self._refresh_if_stale()
+        # 已打开：无条件重载（2026-12-20 用户要求，杜绝旧渲染文字不一致）
+        self._reload_iframe()
         ok, val = self._eval(self.FRESHNESS_JS, timeout=10)
         return bool(ok and isinstance(val, dict) and val.get("stale") is not True)
 
@@ -600,9 +593,13 @@ class GrowthBrowser:
             raise SystemExit(75)
 
     def ensure_page(self) -> ActionResult:
-        """确保成长中心 iframe 存在且已渲染；不存在就从客户端入口打开。"""
+        """确保成长中心 iframe 存在且已渲染；不存在就从客户端入口打开。
+
+        2026-12-20 用户要求：已开也无条件 reload——SPA 同天内数字/奖励
+        展示会延迟（旧渲染），每次检查都重载才能保证文字与真实状态一致。
+        """
         if self._iframe_ws():
-            self._refresh_if_stale()
+            self._reload_iframe()
             ready = self._wait_page_ready()
             return ActionResult(True, "growth_open", "page already open",
                                 {"opened": False, "ready": ready})
@@ -923,6 +920,9 @@ class GrowthBrowser:
           streak_days     顶部「当前连续登录 N 天」
           render_ok       日历是否渲染完整（缺格/缺今日/无未来日期都算未就绪）
         """
+        # 2026-12-20 用户要求：每次检查都 reload——SPA 跨天不重取（11-23 事故）、
+        # 同天内连登数字/奖励到账展示也会延迟，旧渲染读出的文字不可信。
+        self._reload_iframe()
         ok, val = self._eval(self.CALENDAR_SCAN_JS)
         if not ok:
             return {"ok": False, "detail": str(val), "cells": [], "items": [],
@@ -930,16 +930,6 @@ class GrowthBrowser:
                     "card_text": "", "streak_days": None, "today_checked": None,
                     "render_ok": False, "render_reason": "eval_failed"}
         info = val if isinstance(val, dict) else {}
-        if info.get("ok") and info.get("stale") is True:
-            # 前端跨天未刷新：重载 iframe 重取数据后再扫一次（只重试一轮）
-            self._refresh_if_stale()
-            ok, val = self._eval(self.CALENDAR_SCAN_JS)
-            if not ok:
-                return {"ok": False, "detail": str(val), "cells": [], "items": [],
-                        "past_unchecked": [], "clickable": [], "card_balance": None,
-                        "card_text": "", "streak_days": None, "today_checked": None,
-                        "render_ok": False, "render_reason": "eval_failed"}
-            info = val if isinstance(val, dict) else {}
         if not info.get("ok"):
             return {"ok": False, "detail": "bad payload", "cells": [], "items": [],
                     "past_unchecked": [], "clickable": [], "card_balance": None,

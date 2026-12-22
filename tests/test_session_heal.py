@@ -201,22 +201,22 @@ class SelfHealTests(_Base):
         self.assertEqual(0, self.gb._stale_hits, "成功打开后失效计数必须清零")
 
 
-class FreshnessTests(_Base):
-    """跨天不刷新探测（2026-11-23 两机实际事故）。
+class ReloadAlwaysTests(_Base):
+    """每次检查都无条件 reload（2026-12-20 用户要求）。
 
-    成长中心 SPA 跨天后不自动重取数据：is-today 仍指昨天的格子，
-    makeup 整日报 missing_days=[昨天] 永远 pending，travel 读到昨天
-    的「明天再来」误判派遣用完。发现 is-today 日号与真实日期不一致
-    就必须 location.reload() 重载 iframe。
+    演进史：11-23 只在跨天 stale 时 reload；12-20 发现同天内连登数字/
+    奖励到账展示也会延迟（旧渲染），用户要求每次检查都重载，杜绝一切
+    文字不一致。_reload_iframe 无条件 reload 并轮询恢复。
     """
 
     def setUp(self):
         super().setUp()
-        # 摘掉 _Base 的 stub，测真正的 _refresh_if_stale
-        del self.gb._refresh_if_stale
+        # 摘掉 _Base 的 stub，测真正的 _reload_iframe
+        if "_reload_iframe" in self.gb.__dict__:
+            del self.gb._reload_iframe
 
-    def _install_clock(self, *, stale_first: bool):
-        """FRESHNESS_JS 第一次返回 stale_first，reload 后返回 False。"""
+    def _install_eval(self):
+        """reload 后 FRESHNESS_JS 恢复可查询。"""
         self.reloaded = 0
 
         def fake_eval(js, timeout=20):
@@ -224,59 +224,58 @@ class FreshnessTests(_Base):
                 self.reloaded += 1
                 return True, "reloading"
             if "is-today" in js:
-                stale = stale_first and self.reloaded == 0
-                return True, {"stale": stale, "today_text": "22" if stale else "23"}
+                return True, {"stale": False, "today_text": "今日",
+                              "page_day": 23, "real_day": 23}
             return False, "unexpected js"
 
         self.gb._eval = fake_eval
 
-    def test_refresh_if_stale_reloads_and_recovers(self):
-        self._install_clock(stale_first=True)
-        self.assertTrue(self.gb._refresh_if_stale())
-        self.assertEqual(1, self.reloaded, "发现旧渲染必须重载一次")
-
-    def test_fresh_page_never_reloaded(self):
-        self._install_clock(stale_first=False)
-        self.assertFalse(self.gb._refresh_if_stale())
-        self.assertEqual(0, self.reloaded, "页面新鲜时绝不能重载")
-
-    def test_ensure_page_refreshes_stale_page_before_ready(self):
-        """任务入口拿到旧渲染页面时必须先刷新再继续（travel/makeup 都走这里）。"""
+    def test_reload_iframe_reloads_and_recovers(self):
+        self._install_eval()
         self.gb._iframe_ws = lambda: "ws://growth"
-        self._install_clock(stale_first=True)
+        self.assertTrue(self.gb._reload_iframe())
+        self.assertEqual(1, self.reloaded)
+
+    def test_ensure_page_always_reloads_open_page(self):
+        """已开的页面每次 ensure_page 都重载（不再判断新旧）。"""
+        self.gb._iframe_ws = lambda: "ws://growth"
+        self._install_eval()
         self.gb._wait_page_ready = lambda timeout=10.0: True
         r = self.gb.ensure_page()
         self.assertTrue(r.ok, r.detail)
-        self.assertEqual(1, self.reloaded, "ensure_page 应先刷新旧渲染")
+        self.assertEqual(1, self.reloaded, "ensure_page 必须无条件重载")
 
-    def test_calendar_scan_rescans_after_stale_refresh(self):
-        """calendar_scan 探到 stale 后重载并重扫一轮。"""
-        stale_payload = {"ok": True, "month": "2026-11", "today": "2026-11-23",
-                         "day_of_month": 23, "stale": True, "cells": [],
-                         "card_text": "", "card_balance": None,
-                         "streak_days": 23, "today_cell": None,
-                         "render_ok": False, "render_reason": "no_today_cell"}
-        fresh_cells = [{"day": d, "date": f"2026-11-{d:02d}", "checked": True,
-                        "future": False, "clickable": False, "text": str(d)}
-                       for d in range(1, 24)]
-        fresh_payload = dict(stale_payload, stale=False,
-                             cells=fresh_cells, render_ok=True,
-                             render_reason="",
-                             today_cell={"date": "2026-11-23", "checked": True,
-                                         "day": 23, "alpha": 1.0})
-        payloads = [stale_payload, fresh_payload]
+    def test_calendar_scan_reloads_before_scan(self):
+        """calendar_scan 每次都先重载再扫描，读到的一定是新渲染。"""
+        self.gb._iframe_ws = lambda: "ws://growth"
+        self._install_eval()
+        self.gb._wait_page_ready = lambda timeout=10.0: True
+        cells = [{"day": d, "date": f"2026-11-{d:02d}", "checked": True,
+                  "future": False, "clickable": False, "text": str(d)}
+                 for d in range(1, 24)]
+        payload = {"ok": True, "month": "2026-11", "today": "2026-11-23",
+                   "day_of_month": 23, "cells": cells, "card_text": "",
+                   "card_balance": None, "streak_days": 23,
+                   "today_cell": {"date": "2026-11-23", "checked": True,
+                                  "day": 23, "alpha": 1.0},
+                   "render_ok": True, "render_reason": ""}
 
         def fake_eval(js, timeout=20):
             if "gs-cal-cell" in js:
-                return True, payloads.pop(0)
+                return True, payload
+            if "location.reload" in js:
+                self.reloaded += 1
+                return True, "reloading"
+            if "is-today" in js:
+                return True, {"stale": False}
             return True, None
 
         self.gb._eval = fake_eval
-        self.gb._refresh_if_stale = lambda timeout=30.0: True
         scan = self.gb.calendar_scan()
         self.assertTrue(scan["ok"])
-        self.assertTrue(scan["render_ok"], "重扫后必须用新数据")
+        self.assertTrue(scan["render_ok"])
         self.assertTrue(scan["today_checked"])
+        self.assertGreaterEqual(self.reloaded, 1, "scan 前必须 reload")
 
 
 class FreshnessTextTests(_Base):
@@ -341,28 +340,7 @@ class FreshnessTextTests(_Base):
         self.assertEqual([True], opened)
 
     def test_refresh_display_reloads_open_iframe(self):
-        """已打开且过期：必须 reload 一次并恢复新鲜。"""
-        gb = self.gb
-        del gb._refresh_if_stale  # 摘掉 _Base 的 stub，测真正的刷新路径
-        gb._iframe_ws = lambda: "ws://growth"
-        self.reloaded = 0
-        state = {"fresh": False}
-
-        def fake_eval(js, timeout=20):
-            if "location.reload" in js:
-                self.reloaded += 1
-                state["fresh"] = True
-                return True, "reloading"
-            if "is-today" in js:
-                return True, {"stale": not state["fresh"]}
-            return True, None
-
-        gb._eval = fake_eval
-        self.assertTrue(gb.refresh_display())
-        self.assertEqual(1, self.reloaded)
-
-    def test_refresh_display_keeps_fresh_page_untouched(self):
-        """已打开且本就新鲜：不做无意义的整页 reload。"""
+        """已打开：refresh_display 无条件 reload 一次并恢复新鲜。"""
         gb = self.gb
         gb._iframe_ws = lambda: "ws://growth"
         self.reloaded = 0
@@ -377,7 +355,7 @@ class FreshnessTextTests(_Base):
 
         gb._eval = fake_eval
         self.assertTrue(gb.refresh_display())
-        self.assertEqual(0, self.reloaded)
+        self.assertEqual(1, self.reloaded)
 
 
 class _Cell:
