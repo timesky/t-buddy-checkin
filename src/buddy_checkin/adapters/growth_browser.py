@@ -947,7 +947,10 @@ class GrowthBrowser:
         """
         # 2026-12-20 用户要求：每次检查都 reload——SPA 跨天不重取（11-23 事故）、
         # 同天内连登数字/奖励到账展示也会延迟，旧渲染读出的文字不可信。
+        # 2026-12-23 补：reload 后页面渲染需数秒，立即 eval 会撞空窗
+        # （render_ok=False 假失败），等页面就绪再扫。
         self._reload_iframe()
+        self._wait_page_ready()
         ok, val = self._eval(self.CALENDAR_SCAN_JS)
         if not ok:
             return {"ok": False, "detail": str(val), "cells": [], "items": [],
