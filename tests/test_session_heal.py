@@ -450,8 +450,9 @@ class CoveredEntryTests(_Base):
 
 
 class TabSwitchTests(_Base):
-    """全局搜索等辅助窗口抢占活跃 tab 时，必须切回主窗口 t1
-    （2026-12-11 本机实测：t1 存在但活跃的是 t2，snapshot 全是搜索面板）。"""
+    """WorkBuddy 主窗口被辅助窗口/data: 内嵌页抢占活跃 tab 时，必须动态
+    识别并切回主窗口。2026-12-11：global-search 抢占；2026-12-23：客户端
+    重启后主窗口变 t2、t1 是 data: 内嵌空白页——硬编码切回 t1 反而切错。"""
 
     def test_active_t1_returns_without_switch(self):
         gb = self.gb
@@ -477,6 +478,52 @@ class TabSwitchTests(_Base):
         self.assertTrue(gb._ensure_connected())
         self.assertIn(("tab", "t1"), seen)
         self.assertNotIn(("connect", "9222"), seen)
+
+    def test_main_tab_reshuffled_switches_to_workbuddy_t2(self):
+        """2026-12-23 实测：主窗口变 t2、t1 是 data: 内嵌页——动态识别切 t2。"""
+        gb = self.gb
+        seen: list[tuple] = []
+
+        def fake_ab(*a, timeout=60):
+            seen.append(a)
+            if a == ("tab",):
+                return 0, ("→ [t1] data:text/html;charset=utf-8,...\n"
+                           "  [t2] WorkBuddy - file:///...WorkBuddy.app/...")
+            if a == ("tab", "t2"):
+                return 0, "✓ WorkBuddy"
+            return 0, ""
+
+        gb._ab = fake_ab
+        self.assertTrue(gb._ensure_connected())
+        self.assertIn(("tab", "t2"), seen)
+        self.assertNotIn(("tab", "t1"), seen)
+        self.assertNotIn(("connect", "9222"), seen)
+
+    def test_no_workbuddy_tab_falls_back_to_connect(self):
+        """列表里没有主窗口（如 agent-browser 会话指向已关闭窗口）：connect
+        重连后 tab 列表恢复，再动态选中主窗口。"""
+        gb = self.gb
+        seen: list[tuple] = []
+        connected = {"n": 0}
+
+        def fake_ab(*a, timeout=60):
+            seen.append(a)
+            if a == ("connect", "9222"):
+                connected["n"] += 1
+                return 0, "connected"
+            if a == ("tab",):
+                if connected["n"]:
+                    return 0, ("  [t1] data:text/html,...\n"
+                               "→ [t2] WorkBuddy - file:///...")
+                return 0, "→ [t1] data:text/html,..."
+            if a == ("tab", "t2"):
+                return 0, "✓ WorkBuddy"
+            return 0, ""
+
+        gb._ab = fake_ab
+        self.assertTrue(gb._ensure_connected())
+        self.assertIn(("connect", "9222"), seen)
+        # 重连后 t2 已是活跃主窗口，无需额外切换动作
 
 
 if __name__ == "__main__":

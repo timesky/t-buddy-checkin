@@ -372,27 +372,52 @@ class GrowthBrowser:
             return 124, "agent-browser timeout"
         return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
+    def _select_main_tab(self) -> bool:
+        """把 agent-browser 活跃 tab 切到 WorkBuddy 主窗口（动态识别）。
+
+        2026-12-23 三次事故修订：客户端重启后 tab 编号会洗牌——本机实测
+        WorkBuddy 主窗口变成 t2，t1 是 data: 内嵌空白页；12-11 的硬编码
+        「切回 t1」这次反而切到错误页面，snapshot 空转整天。
+        识别规则：title 含 WorkBuddy 或 url 含 WorkBuddy.app 的才是主窗口；
+        data: 内嵌页、global-search 等辅助窗口全部排除。
+        """
+        code, out = self._ab("tab", timeout=30)
+        if code != 0:
+            return False
+        active_main = False
+        main_tab: str | None = None
+        for line in out.splitlines():
+            m = re.search(r"(→)?\s*\[(t\d+)\]\s*(.+)", line)
+            if not m:
+                continue
+            active, tid, rest = bool(m.group(1)), m.group(2), m.group(3)
+            is_main = ("WorkBuddy" in rest) and not rest.startswith("data:")
+            if is_main:
+                main_tab = main_tab or tid
+                if active:
+                    active_main = True
+        if not main_tab:
+            return False
+        if active_main:
+            return True
+        code2, _ = self._ab("tab", main_tab, timeout=30)
+        return code2 == 0
+
     def _ensure_connected(self, attempts: int = 2) -> bool:
-        """复用已有 tab，必要时重新 connect 或切回主窗口 tab。
+        """复用已有 tab，必要时重新 connect 或切回 WorkBuddy 主窗口。
 
         2026-11-12 实测：会话被其它 agent-browser 进程抢占时 `tab` 会瞬时失败，
         重试一次即可恢复。
-        2026-12-11 实测：用户打开 WorkBuddy「全局搜索」等辅助窗口时，CDP 会多出
-        一个 page target，agent-browser 把活跃 tab 停在那上面（→ [t2]），
-        snapshot 全是搜索面板，找不到「成长计划」；t1 明明还在却因为旧判据
-        `"t1" in out` 只查存在、不查活跃而误判连接正常。这里显式切回 t1。
+        2026-12-11 实测：用户打开「全局搜索」等辅助窗口时，CDP 多出 page
+        target，agent-browser 活跃 tab 停在辅助窗口上，snapshot 找不到入口。
+        2026-12-23 实测：客户端重启后 tab 编号洗牌（主窗口变 t2、t1 是 data:
+        内嵌页）——改为动态按 title/url 识别主窗口，见 _select_main_tab。
         """
         for i in range(attempts):
-            code, out = self._ab("tab", timeout=30)
-            if code == 0 and "→ [t1]" in out:
+            if self._select_main_tab():
                 return True
-            if code == 0 and "t1" in out:
-                # t1 存在但不是当前 tab（被全局搜索等辅助窗口抢占）
-                code2, _ = self._ab("tab", "t1", timeout=30)
-                if code2 == 0:
-                    return True
             code, _ = self._ab("connect", str(self.port), timeout=60)
-            if code == 0:
+            if code == 0 and self._select_main_tab():
                 return True
             if i + 1 < attempts:
                 time.sleep(1.5)
