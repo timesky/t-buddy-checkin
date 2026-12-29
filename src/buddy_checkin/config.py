@@ -23,6 +23,9 @@ DEFAULTS: dict[str, Any] = {
     # 本段只保留 agent-desktop 作为 CDP 不可达时的人工排查兜底（不参与日常流程）。
     "desktop": {
         "app": "WorkBuddy",
+        # 通道选择：cdp（默认，FuelCard/GrowthBrowser 走客户端调试端口）|
+        # agent-desktop（AX 语义点击，严格 headless，适用于 5.14.1+ 封锁 CDP）
+        "engine": "cdp",
         # agent-desktop 引擎（严格 headless，失败绝不降级 headed）
         "agent_desktop_bin": "node_modules/.bin/agent-desktop",  # 相对项目 tools/ 或 PATH
         "agent_desktop_session": "buddy-checkin",
@@ -77,7 +80,7 @@ DEFAULTS: dict[str, Any] = {
     # 成长中心：CDP 通道（agent-browser 打开入口 + 直连 iframe 做 DOM 操作）
     "growth": {
         "enabled": True,
-        # browser(默认, CDP) | ax(历史 CuaDriver 通道，仅回退排查时显式启用)
+        # browser(默认, CDP) | agent-desktop(AX 语义点击，5.14.1+ 封锁 CDP 时用)
         "engine": "browser",
         # WorkBuddy 客户端调试端口。语义已降级为「回退值」：
         # 运行时优先跟随客户端自报的 DevToolsActivePort 与 gui 域环境变量，

@@ -56,6 +56,9 @@ class Actions:
 
         只读 + 只改内存里的端口，不写文件、不重启客户端。
         """
+        # agent-desktop/AX 通道适配器没有 CDP port，直接跳过端口对齐
+        if not any(a is not None and hasattr(a, "port") for a in (self.growth, self.fuel)):
+            return None
         try:
             from . import ports
 
@@ -68,7 +71,9 @@ class Actions:
         growth["cdp_port"] = res.port
         growth["cdp_port_source"] = res.source
         for adapter in (self.growth, self.fuel):
-            if adapter is not None and getattr(adapter, "port", None) != res.port:
+            if adapter is None or not hasattr(adapter, "port"):
+                continue
+            if getattr(adapter, "port", None) != res.port:
                 logger.info("cdp: %s 端口 %s → %s（%s）",
                             type(adapter).__name__, getattr(adapter, "port", "?"),
                             res.port, res.source)
@@ -97,21 +102,24 @@ class Actions:
             result.data["calendar_cross"] = "no_growth"
             return result
         try:
-            opened = self.growth.ensure_page()
-            if not opened.ok:
-                result.data["confirmed"] = False
-                result.data["calendar_cross"] = "page_open_failed"
-                result.data["state"] = PENDING
-                result.ok = False
-                result.detail = f"{result.detail} | calendar cross-check: {opened.detail}"
-                return result
-            scan = self.growth.calendar_scan()
+            # 用 growth session 包住：校验开的成长中心弹窗在本次校验结束时自动收掉
+            # （checkin-now 单跑时没有外层 session，不收会把模态弹窗留给用户/下次签到）。
+            with self.growth_session():
+                opened = self.growth.ensure_page()
+                scan = self.growth.calendar_scan() if opened.ok else {}
         except Exception:
             result.data["confirmed"] = False
             result.data["calendar_cross"] = "scan_error"
             result.data["state"] = PENDING
             result.ok = False
             result.detail = f"{result.detail} | calendar cross-check: scan_error"
+            return result
+        if not opened.ok:
+            result.data["confirmed"] = False
+            result.data["calendar_cross"] = "page_open_failed"
+            result.data["state"] = PENDING
+            result.ok = False
+            result.detail = f"{result.detail} | calendar cross-check: {opened.detail}"
             return result
         if not scan.get("render_ok"):
             result.data["confirmed"] = False

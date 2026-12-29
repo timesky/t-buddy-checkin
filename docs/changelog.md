@@ -11,6 +11,47 @@
 
 只记「行为/判据发生变化」和「踩过的坑」，不记纯重构。
 
+## 2026-12-29 · 5.14.1 封锁 CDP → 新增 agent-desktop（AX）通道
+
+- **背景**：WorkBuddy 5.14.1 起客户端封锁 `remote-debugging-port`，CDP 通道彻底失效
+  （本机 12-27/28/29 三天漏签）。基线 tag `wb-5.14.1-pre-agent-desktop`。
+- **通道**：`adapters/desktop_agent.py` 重写为 agent-desktop CLI 适配器（严格 headless：
+  只有 AXPress 语义点击 / snapshot / scroll-to / screenshot --window-id，绝不
+  `--headed`、`--xy`、`focus-window`、物理点击，不抢焦点不动光标）：
+  - `AgentDesktopSigner`（签到）：先读侧栏「Buddy加油站」卡片动作按钮；不在轮播位
+    时经「卡片标题 → 头像菜单 → Buddy加油站」唤出；文案 `立即领取/今日已领取…`
+    判已签/点击，点后等「领取成功」或按钮变已签再复核。成长中心模态弹窗挡住主界面
+    时先关掉弹窗再读（`_dismiss_blocking_dialog`，close 或 Escape）。
+  - `AgentDesktopGrowth`（五任务）：`ensure_page` 打开「成长计划」dialog
+    （立即前往 → 成长计划标题 → 头像菜单），`calendar_scan` 读月历（今日格靠截图像素
+    判底色），`makeup` / `claim_gift` / `dispatch` / `tick` / `lottery` /
+    `claim_exchanges` / `refresh_display` 与 CDP 版同契约；任务级 `@_ax_auto_close`
+    与 `session()` 在结束时收掉子页、仅关自己开的弹窗。
+- **开关**：`[desktop].engine = "agent-desktop"` / `[growth].engine = "agent-desktop"`
+  （`cli.use_agent_desktop`）；该模式下跳过 CDP 端口探测（`inject_port`/`ensure_env`）。
+- **实测坑 1（AX 空壳）**：成长中心 iframe 是独立 renderer；同样点「立即前往」，
+  有时打开即完整（45 refs），有时永远只有空壳（11 refs：`dialog→group→group 成长计划`，
+  无 webarea 子树），等 15s+ 不恢复，但关掉重开约一半概率恢复。→ `_open_page`
+  改为有界重试（`growth.open_attempts` 默认 4，`dialog_ready_wait_sec` 默认 3s）：
+  空壳就关掉（关闭按钮或进程定向 Escape）再走入口重开；`calendar_scan` 在弹窗
+  开着但未就绪时也走 `ensure_page` 自愈。
+- **实测坑 2（今日格像素坐标）**：`screenshot --window-id` 截图四周阴影边距
+  **不对称**（实测 2032×1072 截图对应 1920×960 窗口：左 56 右 56，上 38 下 74），
+  旧公式 `(shot−window)/2` 套 y 轴会偏 1 行多。改用截图 **alpha=255 包围盒**原点上
+  映射（`png_opaque_bbox`，PIL 或标准库解码均可）；「今日」文字节点只是格内小标签
+  （25×18），胶囊背景 106×31，采样点改为文字中心左右 ±42/±34、上下 ±6 共 8 点，
+  ≥5 点青绿 `(95,231,200)` 判已签。
+- **实测坑 3（展示刷新）**：AX 版 dialog 关掉即卸载、重开即重新拉数据；`refresh_display`
+  已开分支"关→重开"后，若弹窗是自己开的（`_opened_this_run`）且不在 session 内，
+  刷新完顺手关掉，不留给用户；用户自己的弹窗保持打开。
+- **实测坑 4（沙箱）**：agent-desktop `press`/`list-apps` 依赖 `ps` 进程清单，在受限
+  沙箱下会 TIMEOUT；`press_escape` 失败时退回 `CGEventPostToPid` 直接向目标 pid 投递
+  Escape（同样不聚焦、不动光标）。daemon（launchd）下无此问题。
+- **判据不动**：签到仍 `judge=bool_fallback` + 成长中心日历交叉验证（像素判今日格），
+  交叉验证失败照旧 pending + 强制重签 + `retry_after=10800`。
+- **兼容性**：5.14.1+ 用 agent-desktop 通道；5.13.2 及更早继续 `engine=cdp`（CDP 通道
+  代码未动）。复测全测 253 项通过。
+
 ## 2026-12-23 · 主窗口 tab 编号洗牌：动态识别替代硬编码 t1
 
 - **现象**：12-23 本机签到实际成功（强制重签 claimed streak=74d），但日历

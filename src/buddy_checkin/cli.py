@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import compat, config, launchd, ports
 from .actions import Actions
+from .adapters.desktop_agent import AgentDesktopGrowth, AgentDesktopSigner
 from .adapters.fuel_card import FuelCard
 from .adapters.growth_browser import GrowthBrowser
 from .deps import cmd_deps
@@ -94,16 +95,36 @@ def cmd_model_check(cfg: dict, args: argparse.Namespace) -> int:
     return 0
 
 
+def use_agent_desktop(cfg: dict) -> bool:
+    """是否启用 agent-desktop（AX，严格 headless）通道。
+
+    开关：``[desktop].engine = "agent-desktop"`` 或 ``[growth].engine = "agent-desktop"``。
+    WorkBuddy 5.14.1 起 CDP 被客户端封锁，需切到本通道；默认仍是 CDP（5.13.2 及更早）。
+    """
+    d = cfg.get("desktop", {}) or {}
+    g = cfg.get("growth", {}) or {}
+    vals = (d.get("engine"), g.get("engine"))
+    return any(str(v or "").strip().lower() in ("agent-desktop", "agent_desktop", "ax-desktop")
+               for v in vals)
+
+
 def build(cfg: dict):
-    """构造后端组合：全部走 CDP（agent-browser + 客户端调试端口）。
+    """构造后端组合。
 
-    - 签到        : 点左下角「Buddy加油站」浮层（FuelCard）
-    - 礼物/派遣/兑换 : GrowthBrowser 直连成长中心 iframe 做 DOM 级操作
-
-    旧 CuaDriver/AX 通道（desktop.CuaDriverSigner、growth.GrowthCenter）
-    已不再装配；[growth].engine="ax" 只是为回退排查保留的显式开关。
+    - 默认（CDP）：签到 = FuelCard 浮层，礼物/派遣/兑换/补签/抽奖 = GrowthBrowser
+      直连成长中心 iframe（agent-browser + 客户端调试端口）。
+    - agent-desktop 通道（use_agent_desktop）：AgentDesktopSigner 签到 +
+      AgentDesktopGrowth 成长中心，全程 AX 语义点击、严格 headless，
+      适用于 5.14.1+ 封锁 CDP 的客户端。
     """
     state = State(config.state_db_path(cfg))
+    if use_agent_desktop(cfg):
+        g = cfg.get("growth", {}) or {}
+        enabled = bool(g.get("enabled"))
+        signer = AgentDesktopSigner(cfg) if enabled else None
+        growth = AgentDesktopGrowth(cfg, state=state) if enabled else None
+        actions = Actions(cfg, state, signer, growth=growth, fuel=signer)
+        return state, signer, actions
     growth = _build_growth(cfg, state)
     fuel = _build_fuel(cfg)
     # 签到不再依赖桌面端点击，desktop 传 None
@@ -120,10 +141,9 @@ def _build_fuel(cfg: dict):
 
 
 def _build_growth(cfg: dict, state):
-    """构造成长中心适配器：唯一实现是 GrowthBrowser（CDP）。
+    """构造成长中心适配器（CDP 版 GrowthBrowser）。
 
-    旧 CuaDriver/AX 通道已移除，这里没有回退分支——CDP 不可达时由
-    GrowthBrowser 返回明确的 blocked 结果，而不是静默换通道。
+    AX 通道在 build() 里由 use_agent_desktop(cfg) 分流到 AgentDesktopGrowth。
     """
     g = cfg.get("growth", {}) or {}
     if not g.get("enabled"):
@@ -218,15 +238,18 @@ def cmd_status(cfg: dict, args: argparse.Namespace) -> int:
     print("== buddy-web-checkin status ==")
     print(f"今日(北京时间)      : {config.scrub(state.kv_get('last_checkin_day')) or '未签到'}")
     g = cfg.get("growth", {}) or {}
-    engine = (g.get("engine") or "browser").strip().lower()
-    port = g.get("cdp_port", ports.DEFAULT_PORT)
-    src = g.get("cdp_port_source", "?")
-    print(f"成长中心引擎        : {engine} (cdp_port={port}, 来源 {src})")
-    if engine == "browser":
-        gb = GrowthBrowser(cfg)
-        alive = gb.available()
-        page = "已打开" if alive and gb._iframe_ws() else ("未打开" if alive else "-")
-        print(f"CDP {port:<16}: {'可达' if alive else '不可达（客户端未带调试端口启动）'}  页面: {page}")
+    if use_agent_desktop(cfg):
+        print("成长中心引擎        : agent-desktop（AX 语义点击，严格 headless，不依赖 CDP）")
+    else:
+        engine = (g.get("engine") or "browser").strip().lower()
+        port = g.get("cdp_port", ports.DEFAULT_PORT)
+        src = g.get("cdp_port_source", "?")
+        print(f"成长中心引擎        : {engine} (cdp_port={port}, 来源 {src})")
+        if engine == "browser":
+            gb = GrowthBrowser(cfg)
+            alive = gb.available()
+            page = "已打开" if alive and gb._iframe_ws() else ("未打开" if alive else "-")
+            print(f"CDP {port:<16}: {'可达' if alive else '不可达（客户端未带调试端口启动）'}  页面: {page}")
 
     progress = Progress(default_path(cfg))
     print()
@@ -265,14 +288,17 @@ def cmd_daemon(cfg: dict, args: argparse.Namespace) -> int:
     # 端口：daemon 是 launchd job，具有 gui 域写权限，能替我们把端口 setenv
     # 并落进 cdp-env plist（agent 自己的 shell 没这个权限，实测 setenv 返回
     # "Not privileged to set domain environment."）。这一步保证「重启电脑后端口不丢」。
-    try:
-        env_res = ports.ensure_env(cfg)
-        logger.info("端口落地：%s", json.dumps(env_res, ensure_ascii=False)[:240])
-        if not env_res.get("setenv"):
-            logger.warning("setenv 未成功（%s）；下次登录由 plist 自动加载补偿",
-                           env_res.get("setenv_error", "?"))
-    except Exception as exc:  # noqa: BLE001 - 端口落盘失败不该阻断任务
-        logger.warning("端口落地失败：%s", exc)
+    if use_agent_desktop(cfg):
+        logger.info("agent-desktop 通道：跳过 CDP 端口落地（不依赖调试端口）")
+    else:
+        try:
+            env_res = ports.ensure_env(cfg)
+            logger.info("端口落地：%s", json.dumps(env_res, ensure_ascii=False)[:240])
+            if not env_res.get("setenv"):
+                logger.warning("setenv 未成功（%s）；下次登录由 plist 自动加载补偿",
+                               env_res.get("setenv_error", "?"))
+        except Exception as exc:  # noqa: BLE001 - 端口落盘失败不该阻断任务
+            logger.warning("端口落地失败：%s", exc)
     # 重启不受静默控制：initial_jobs 让五个任务立刻各跑一遍（真实状态复核），
     # 只有复核后仍全部终态才重新静默。账本里写错的 done 会在这一轮被纠正。
     print("[daemon] started: 五个任务(签到/补签/兑换/抽奖/派遣)立即各复核一遍；"
@@ -284,12 +310,55 @@ def cmd_daemon(cfg: dict, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_inspect_ax(cfg: dict) -> int:
+    """agent-desktop（AX）通道只读诊断：不点击、不改状态。"""
+    print("== 运行前提 ==")
+    ver = ports.client_version()
+    comp = compat.check(ver)
+    print(f"  客户端版本      : {compat.one_line(ver)}")
+    print(f"  版本判定        : {comp['message']}")
+    print("  通道            : agent-desktop（严格 headless，AX 语义点击）")
+    signer = AgentDesktopSigner(cfg)
+    res = signer.probe()
+    print("\n== AX 快照 ==")
+    if not res.ok:
+        print(f"  ✗ snapshot 失败: {res.detail}")
+        return 1
+    print(f"  窗口            : {res.data.get('window')}")
+    print(f"  节点数          : {res.data.get('nodes')}")
+    print(f"  登录页          : {res.data.get('needs_login')}")
+    growth = AgentDesktopGrowth(cfg)
+    # 只读：复用当前快照解析，不触发任何点击/展开
+    growth.nodes = signer.nodes
+    growth.window_id = signer.window_id
+    print("\n== 签到（左下角 Buddy加油站）==")
+    btn = signer._action_button()
+    print(f"  当前卡片动作按钮: {btn.text if btn else '未在轮播位（daemon 会用头像菜单唤出）'}")
+    print("\n== 成长中心 ==")
+    if growth._dialog_open():
+        st = growth.read_state()
+        print(f"  弹窗            : 已打开  state={st['state']} remaining={st['remaining_sec']}s")
+        print(f"  抽奖券          : {growth.lottery_tickets()[0]}")
+        scan = growth.calendar_scan(pixel=False)
+        if scan.get("ok"):
+            print(f"  可补漏签        : {[i.get('date') for i in scan['items']] or '无'}")
+            print(f"  补登卡/连登     : {scan.get('card_balance')} / {scan.get('streak_days')} 天")
+        else:
+            print(f"  日历读取        : {scan.get('detail') or scan.get('render_reason')}")
+    else:
+        print("  弹窗            : 未打开（本命令只读，不触发展开）")
+    print("\n提示：完整状态核对请跑 ./run.sh once（会真实执行当日待办任务）")
+    return 0
+
+
 def cmd_inspect(cfg: dict, args: argparse.Namespace) -> int:
     """只读诊断：打印 CDP 连通性、targets、成长中心页面状态与签到判定。
 
     不点击、不改状态。另一台机器签到/派遣失败时先跑它，把输出贴回来即可判断
     是客户端没带调试端口、页面没打开、还是签到未记录。
     """
+    if use_agent_desktop(cfg):
+        return _cmd_inspect_ax(cfg)
     g = cfg.get("growth", {}) or {}
     port = g.get("cdp_port", ports.DEFAULT_PORT)
     gb = GrowthBrowser(cfg)
@@ -535,8 +604,9 @@ def main(argv: list[str] | None = None) -> int:
         rc = preflight_model_check(cfg)
         if rc:
             return rc
-    # 端口：任何需要 CDP 的命令都先探真实端口再下发（唯一注入点）
-    if args.command not in ("model-check", "ports"):
+    # 端口：任何需要 CDP 的命令都先探真实端口再下发（唯一注入点）；
+    # agent-desktop 通道不依赖 CDP，跳过端口探测（避免白等/误日志）。
+    if args.command not in ("model-check", "ports") and not use_agent_desktop(cfg):
         # 版本红线先于端口：端口通了但客户端是 5.9.x（网页版活动中心）同样跑不了。
         # deps/inspect/status/install-launchd 属运维或诊断，放行以便把版本号打出来。
         if args.command not in ("deps", "inspect", "status", "install-launchd"):

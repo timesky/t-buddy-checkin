@@ -26,6 +26,26 @@ CDP 127.0.0.1:9222
 `agent-browser` 负责跨 webContents 找入口（入口按钮不在主 renderer 的 DOM 里，只有它的
 聚合快照能点到）；`cdp_client.mjs` 负责进 iframe 干细活。
 
+### 备选通道：agent-desktop（AX，≥5.14.1 必需）
+
+WorkBuddy 5.14.1 起封锁 CDP（`remote-debugging-port` 不再生效）。此时配置
+`[desktop].engine = "agent-desktop"` 与 `[growth].engine = "agent-desktop"`，
+走 `adapters/desktop_agent.py`（agent-desktop CLI，严格 headless）：
+
+```
+agent-desktop snapshot --app WorkBuddy --session buddy-checkin --max-depth 24 --include-bounds
+  ├── AgentDesktopSigner  ── 侧栏「Buddy加油站」卡片：立即领取 / 今日已领取（AXPress）
+  └── AgentDesktopGrowth  ── 「成长计划」dialog：日历(像素判今日格) / 补签 / 兑换 / 抽奖 / 派遣
+```
+
+- 不抢焦点：只用语义点击（AXPress）、`scroll-to`、`screenshot --window-id`；
+  绝不 `--headed`/`--xy`/`focus-window`/物理点击。关不掉的空壳弹窗用进程定向 Escape。
+- 成长中心 dialog 的 iframe renderer 挂 AX 树不稳定（完整 45 refs ↔ 空壳 11 refs）：
+  打开流程内建「等就绪 → 关掉空壳 → 重开」有界重试（`growth.open_attempts`）。
+- 今日格底色用截图判：AX 只给「今日」文字 bounds（格内小标签），截图按 alpha=255
+  包围盒把逻辑坐标映射到像素（阴影边距不对称），在文字左右 ±42 采样青绿 `(95,231,200)`。
+- 该模式下跳过 CDP 端口探测与 `agent-browser`。
+
 ## Electron 侧的实测约束（2026-11-12 验证，5.11.3）
 
 | 约束 | 后果 |
@@ -56,7 +76,7 @@ src/buddy_checkin/
     base.py               适配器接口
     fuel_card.py          「Buddy加油站」浮层签到 + 判据 judge_checked_today()
     growth_browser.py     成长中心 iframe：日历扫描、补签、兑换、抽奖、派遣
-    desktop_agent.py      可选兜底（AX），不参与日常流程
+    desktop_agent.py      agent-desktop（AX，严格 headless）通道：签到 + 成长中心五任务（≥5.14.1）
 tools/
   cdp_client.mjs          iframe 内 JS 执行 + CDP 会话
   cdp_input.mjs           真实鼠标事件（trusted click）
