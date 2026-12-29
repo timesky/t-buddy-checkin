@@ -11,6 +11,26 @@
 
 只记「行为/判据发生变化」和「踩过的坑」，不记纯重构。
 
+## 2026-12-30 · TCC 授权落地：daemon 经启动器实测跑通 + 安装教程补授权步骤
+
+- **实测结果**：给 `bin/buddy-checkin-daemon` 加进「辅助功能」与「录屏与系统录音」列表后
+  `launchctl bootstrap` 拉起 daemon（pid 78720），00:48:58 起五任务全绿：
+  checkin done（油卡「今日已领取」）、exchange done（本月已兑换）、makeup impossible
+  （无补登卡）、lottery done（无券）、travel pending（已领 6 积分 + 已派遣，10799s 后到点再领）。
+  `state.sqlite3` 的 `claims` 记录了 `2026-12-30|checkin|daily`。
+- **确认的坑**：
+  - 授权必须加 **启动器** `bin/buddy-checkin-daemon`（launchd 主进程），不是 python、
+    不是 `agent-desktop` 本体；加完后**不需要重启客户端**，daemon 重新 bootstrap 即可。
+  - 系统设置里用 **+** → **⌘⇧G** 粘贴路径选中文件（或 Finder 里拖进去）；提示页面是
+    「录屏与系统录音」+「辅助功能」（macOS 27 叫「设备控制与数据访问」）。
+  - 重编启动器 cdhash 变化需重新添加授权。
+  - `launchctl bootout` 在沙箱里能成功但 `bootstrap` 会失败（5 号错误）→ **不要在沙箱里
+    bootout daemon**，否则要用户终端手动 bootstrap 才能恢复。
+- **文档（开源面向读者，全程用仓库相对路径）**：`docs/install.md` 新增 §6「agent-desktop
+  通道（WorkBuddy ≥ 5.14.1 必做）」含 build 启动器 → 配置 → 两个系统设置页面授权 →
+  自检命令 → 终端手动跑需授权终端 App；§4 改为仅 ≤5.13.2 适用；README / README_EN
+  快速开始处加 ≥5.14.1 指引。
+
 ## 2026-12-29 · 5.14.1 封锁 CDP → 新增 agent-desktop（AX）通道
 
 - **背景**：WorkBuddy 5.14.1 起客户端封锁 `remote-debugging-port`，CDP 通道彻底失效

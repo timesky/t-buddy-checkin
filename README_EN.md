@@ -83,6 +83,11 @@ BUDDY_FREE_MODEL=1 ./run.sh once          # one real end-to-end run
 Step-by-step expectations, auto-start and uninstall: **[docs/install.md](docs/install.md)**.
 Why the debug port needs special handling: **[docs/ports.md](docs/ports.md)**.
 
+> **WorkBuddy ≥ 5.14.1**: CDP is blocked by the client. Switch to the agent-desktop
+> (Accessibility / AX) channel — build the daemon launcher and grant **Accessibility**
+> and **Screen Recording** to `bin/buddy-checkin-daemon` in System Settings.
+> See **[docs/install.md §6](docs/install.md)** (Chinese).
+
 ## Commands
 
 ```bash

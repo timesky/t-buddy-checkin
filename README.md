@@ -71,6 +71,10 @@ BUDDY_FREE_MODEL=1 ./run.sh once          # 跑一轮真实流程
 每一步的期望输出、开机自启、卸载方式见 **[安装文档](docs/install.md)**；
 端口为什么需要单独处理见 **[端口文档](docs/ports.md)**。
 
+> **WorkBuddy ≥ 5.14.1**：客户端已封锁 CDP，改走 agent-desktop（辅助功能 / AX）通道，
+> 安装步骤不同（编 daemon 启动器 + 在系统设置给 `bin/buddy-checkin-daemon` 授「辅助功能」
+> 与「屏幕录制」），见 **[安装文档 §6](docs/install.md)**。
+
 ## 常用命令
 
 ```bash

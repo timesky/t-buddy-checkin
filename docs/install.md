@@ -37,7 +37,7 @@ cd buddy-web-checkin
 cd tools && npm install && cd ..
 ```
 
-会装 `agent-browser`（必需，跨 webContents 聚合快照/点击）与 `agent-desktop`（可选兜底）。
+会装 `agent-browser`（必需，跨 webContents 聚合快照/点击）与 `agent-desktop`（WorkBuddy ≥ 5.14.1 必需，AX 通道；≤ 5.13.2 用 CDP 时可不用）。
 
 ## 3. 配置
 
@@ -55,7 +55,11 @@ cp config.example.toml config.toml
 | `[growth].close_page_after_action` | 想让技能打开过的成长中心页面留着（默认 `true`，即用完关掉） |
 | `[desktop]` 段 | 只有用可选件 `agent-desktop` 兜底时才需要 |
 
-## 4. 开 CDP 调试端口（关键，必须做一次）
+## 4. 开 CDP 调试端口（≤ 5.13.2 必做一次）
+
+> **WorkBuddy ≥ 5.14.1 已封锁 CDP**：客户端不再认 `WORKBUDDY_REMOTE_DEBUGGING_PORT`，
+> 直接跳到下面「6. agent-desktop 通道（WorkBuddy ≥ 5.14.1 必做）」。
+> 本节只适用于 5.11.0 ~ 5.13.2。
 
 客户端**不认** `--remote-debugging-port` 启动参数，只认环境变量
 `WORKBUDDY_REMOTE_DEBUGGING_PORT`，且端口被占**没有任何回退**。所以顺序是「先看，再协商，最后持久化」：
@@ -107,7 +111,65 @@ cp config.example.toml config.toml
 BUDDY_FREE_MODEL=1 ./run.sh once
 ```
 
-## 6. 开机自启（可选但推荐）
+## 6. agent-desktop 通道（WorkBuddy ≥ 5.14.1 必做）
+
+5.14.1 起客户端封锁 CDP，改走 **agent-desktop（macOS 辅助功能 / AX）**：语义点击 +
+读无障碍树 + 窗口定向截图，**不抢焦点、不移动光标、不激活窗口**，你照常用电脑。
+macOS 要求调用方拿到 **辅助功能** 与 **屏幕录制** 两项授权，步骤见下。
+
+### 6.1 切配置、编 daemon 启动器
+
+`config.toml` 里打开通道（`config.example.toml` 有注释样例）：
+
+```toml
+[desktop]
+engine = "agent-desktop"
+[growth]
+engine = "agent-desktop"
+```
+
+然后：
+
+```bash
+./scripts/build-daemon-launcher.sh   # 编出 bin/buddy-checkin-daemon（编一次即可）
+./run.sh install-launchd --load      # plist 自动改用启动器启动 daemon 并加载
+```
+
+### 6.2 授权：要加的是「启动器」，不是 python，也不是 agent-desktop
+
+macOS 把辅助功能/屏幕录制授权记在**责任进程**（responsible process）上。daemon 由
+`bin/buddy-checkin-daemon` 拉起（它 fork 出 `run.sh daemon`，python → agent-desktop 都是
+它的子进程），所以授权对象是**这个启动器文件**。给 `python` 授权会随 Homebrew 升级
+失效且范围过宽；给 `agent-desktop` 本体授权对 daemon 无效。
+
+在仓库根目录取出要添加的绝对路径：
+
+```bash
+echo "$PWD/bin/buddy-checkin-daemon"
+```
+
+1. **系统设置 → 隐私与安全性 → 辅助功能**（macOS 27 为「设备控制与数据访问」）→ 点列表
+   下方 **+** → 文件选择框弹出后按 **⌘⇧G** → 粘贴上面的路径回车 → 选中
+   `buddy-checkin-daemon` → 「打开」→ 确认右侧开关已打开。
+2. **同一个 + 流程，在「录屏与系统录音」页再加一次同一个文件**（今日格像素判签要用）。
+3. （也可以）Finder 里 ⌘⇧G 进入仓库的 `bin/`，把 `buddy-checkin-daemon` 直接拖进这两个列表。
+
+验证：
+
+```bash
+tail -n 20 ~/.local/share/buddy-web-checkin/daemon.log   # 不再出现 PERM_DENIED 即生效
+```
+
+> 终端里手动跑 `./run.sh once` / `inspect`（不走 daemon）时，授权对象是**终端 App**
+> （iTerm2 / Terminal / Ghostty）—— 需要把终端加进「辅助功能」。可以用
+> `tools/node_modules/.bin/agent-desktop permissions` 自检，出现
+> `"accessibility":{"state":"granted"}` 即成功；`agent-desktop permissions --guide`
+> 会打开系统设置并给出引导。
+>
+> ⚠️ 重新编译 `bin/buddy-checkin-daemon` 会改变 cdhash，系统设置里的授权条目会失效，
+> 需要从列表删掉重新添加。**不要顺手重编**；换了仓库路径（移动目录）也要重新添加。
+
+## 7. 开机自启（可选但推荐）
 
 ```bash
 ./run.sh install-launchd --load   # 写 plist 并立即 bootstrap
