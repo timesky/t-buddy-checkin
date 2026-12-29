@@ -584,6 +584,8 @@ class SignerTests(_Base):
         self.assertFalse(res.ok)
         self.assertEqual(res.data.get("block"), "permission")
         self.assertIn("辅助功能", res.detail)
+        self.assertIn("permissions --guide", res.detail)
+        self.assertIn("/fake/agent-desktop", res.detail)
         self.assert_headless(fake.calls)
 
     def test_login_page_screenshots_and_never_types(self):

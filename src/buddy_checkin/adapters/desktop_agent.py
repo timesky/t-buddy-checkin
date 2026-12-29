@@ -376,6 +376,31 @@ class _AxClient:
         self.snapshot_id: str = ""
         self.sleep = time.sleep
 
+    # ---- 权限/错误提示 -------------------------------------------------------
+    def permission_hint(self) -> str:
+        """macOS 辅助功能（TCC）被拒时的授权指引。
+
+        授权是绑在「启动 agent-desktop 的 App」上的：终端里跑 → 终端 App；
+        daemon 由 launchd 拉起，没有 GUI App 身份 → 必须给 agent-desktop 本体授权。
+        """
+        try:
+            real = str(Path(self.bin).resolve())
+        except Exception:
+            real = self.bin
+        return (
+            "请在「系统设置 → 隐私与安全性 → 辅助功能」（macOS 27 为「设备控制与数据访问」）里授权："
+            f"① 启动本命令的终端 App（iTerm2 / Ghostty / WorkBuddy）；② agent-desktop 本体 {real}；"
+            "或运行 `agent-desktop permissions --guide` 按系统引导授权"
+        )
+
+    def _snap_fail(self, prefix: str = "snapshot failed") -> str:
+        code, msg, _ = _env_err(self.last_env)
+        if code in ("PERM_DENIED", "AUTHORIZATION", "POLICY_DENIED"):
+            return f"{prefix}: {code}: {msg}；{self.permission_hint()}"
+        if code:
+            return f"{prefix}: {code}: {msg}"
+        return prefix
+
     # ---- 底层 CLI -----------------------------------------------------------
     def _run(self, *args: str, timeout: int = 40) -> dict:
         cmd = [self.bin, *args]
@@ -585,7 +610,7 @@ class AgentDesktopSigner(_AxClient, DesktopAdapter):
         全部是 AXPress 语义点击，不碰光标/焦点。
         """
         if not self.snapshot():
-            return False, None, "snapshot failed"
+            return False, None, self._snap_fail()
         btn = self._action_button()
         if btn is not None:
             return True, btn, "visible"
@@ -593,7 +618,7 @@ class AgentDesktopSigner(_AxClient, DesktopAdapter):
         # 自己或残留的弹窗，否则签到永远读不到油卡）
         if self._dialog_present() and self._dismiss_blocking_dialog():
             if not self.snapshot():
-                return False, None, "snapshot failed after closing growth dialog"
+                return False, None, self._snap_fail("snapshot failed after closing growth dialog")
             btn = self._action_button()
             if btn is not None:
                 return True, btn, "after closing growth dialog"
@@ -705,7 +730,10 @@ class AgentDesktopSigner(_AxClient, DesktopAdapter):
     def probe(self) -> ActionResult:
         if not self.snapshot():
             code, msg, _ = _env_err(self.last_env)
-            return ActionResult(False, "desktop.probe", f"{code}: {msg}",
+            detail = f"{code}: {msg}"
+            if code in ("PERM_DENIED", "AUTHORIZATION", "POLICY_DENIED"):
+                detail += f"；{self.permission_hint()}"
+            return ActionResult(False, "desktop.probe", detail,
                                 {"backend": "agent-desktop", "error_code": code})
         return ActionResult(True, "desktop.probe", "snapshot ok", {
             "backend": "agent-desktop", "needs_login": self._needs_login(),
@@ -726,7 +754,7 @@ class AgentDesktopSigner(_AxClient, DesktopAdapter):
             if isinstance(err, dict) and err.get("code") in ("PERM_DENIED", "AUTHORIZATION", "POLICY_DENIED"):
                 return ActionResult(False, "checkin",
                                     f"agent-desktop 被拒({err.get('code')}): {err.get('message', '')}；"
-                                    "请给启动它的 App 授予辅助功能权限",
+                                    f"{self.permission_hint()}",
                                     {"confirmed": False, "source": "agent-desktop", "block": "permission",
                                      "error_code": err.get("code"), "state": "pending"})
             return ActionResult(False, "checkin", f"fuel card unavailable: {how}",
@@ -965,7 +993,7 @@ class AgentDesktopGrowth(_AxClient):
         fails: list[str] = []
         for attempt in range(attempts):
             if not self.snapshot():
-                return ActionResult(False, "growth_open", "snapshot failed")
+                return ActionResult(False, "growth_open", self._snap_fail())
             if self._dialog_open():
                 if self._wait_dialog_ready(self.ready_wait):
                     detail = ("page already open" if attempt == 0 and not opened_any
@@ -1002,7 +1030,7 @@ class AgentDesktopGrowth(_AxClient):
 
     def ensure_page(self) -> ActionResult:
         if not self.snapshot():
-            return ActionResult(False, "growth_open", "snapshot failed")
+            return ActionResult(False, "growth_open", self._snap_fail())
         if self._dialog_open() and self._dialog_ready():
             return ActionResult(True, "growth_open", "page already open",
                                 {"opened": False, "ready": True})
