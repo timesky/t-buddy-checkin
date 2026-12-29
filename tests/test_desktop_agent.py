@@ -108,6 +108,8 @@ class FakeDesktop:
             "fail_clicks": [],
             "shell": False,           # True = dialog 在但 AX 只剩空壳（无 webarea 子树）
             "shell_left": 0,          # 接下来 N 次打开弹窗都只给空壳（模拟 5.14.1 抽风）
+            "menu_delay": 0,          # 点头像后菜单要经过几次 snapshot 才渲染出来
+            "menu_delay_left": 0,
             "snap": 0,
         }
         self.state.update(ui)
@@ -268,7 +270,7 @@ class FakeDesktop:
         if s["toast"] and s["card"] != "fuel":
             main.append(self._n("statictext", "领取成功", "领取成功"))
         main.append(self._n("combobox", "AA乘风破浪 AA乘风破浪", token="avatar", states=["readonly"]))
-        if s["menu"]:
+        if s["menu"] and s.get("menu_delay_left", 0) <= 0:
             main.append(self._n("button", "Buddy加油站 去邀约 最高得 650 积分/人", token="menu_fuel"))
             main.append(self._n("button", "成长计划 连登抽取 Buddy 周边", token="menu_growth"))
         main.append(self._n("combobox", "Select model: DeepSeek-V4.1-Flash", states=["readonly"]))
@@ -298,6 +300,8 @@ class FakeDesktop:
         s = self.state
         if tok == "avatar":
             s["menu"] = not s["menu"]
+            if s["menu"]:
+                s["menu_delay_left"] = int(s.get("menu_delay", 0))
         elif tok == "menu_fuel":
             s["menu"] = False
             s["card"] = "fuel"
@@ -364,6 +368,8 @@ class FakeDesktop:
         self.calls.append(list(cmd))
         c = cmd[1]
         if c == "snapshot":
+            if self.state.get("menu_delay_left", 0) > 0:
+                self.state["menu_delay_left"] -= 1
             self.state["snap"] += 1
             self.snap_id = f"s{self.state['snap']}"
             self.ref_tokens = {}
@@ -414,7 +420,7 @@ class FakeDesktop:
 def cfg(tmp: Path, **overrides) -> dict:
     d = {
         "desktop": {"app": "WorkBuddy", "agent_desktop_bin": "/fake/agent-desktop",
-                    "login_wait_sec": 0, "screenshot_dir": str(tmp)},
+                    "login_wait_sec": 0, "menu_wait_sec": 0.5, "screenshot_dir": str(tmp)},
         "growth": {"enabled": True, "claim_offset_sec": 3, "close_page_after_action": True},
     }
     d["desktop"].update(overrides)
@@ -547,6 +553,22 @@ class SignerTests(_Base):
         self.assertEqual(fake.token_clicks, [])
         self.assert_headless(fake.calls)
 
+    def test_claim_uses_already_open_menu_without_toggling_avatar(self):
+        fake = FakeDesktop(card="other", menu=True)
+        res = self.signer(fake).claim()
+        self.assertTrue(res.ok, res.detail)
+        self.assertTrue(res.data["already"])
+        self.assertEqual(fake.token_clicks, ["menu_fuel"])  # 没有先点头像把菜单收起
+        self.assert_headless(fake.calls)
+
+    def test_claim_waits_for_menu_to_render_after_avatar_click(self):
+        fake = FakeDesktop(card="other", menu_delay=2)
+        res = self.signer(fake).claim()
+        self.assertTrue(res.ok, res.detail)
+        self.assertTrue(res.data["already"])
+        self.assertEqual(fake.token_clicks, ["avatar", "menu_fuel"])
+        self.assert_headless(fake.calls)
+
     def test_claim_via_avatar_menu_click_and_recheck(self):
         fake = FakeDesktop(card="growth", fuel_label="立即领取")
         res = self.signer(fake).claim()
@@ -644,6 +666,25 @@ class GrowthTests(_Base):
         self.assertTrue(g.close_page())
         self.assertFalse(fake.state["dialog"])
         self.assertEqual(fake.token_clicks[-1], "dialog_close")
+
+    def test_ensure_page_uses_already_open_menu_without_avatar(self):
+        fake = FakeDesktop(card="other", menu=True, dialog=False)
+        g = self.growth(fake)
+        opened = g.ensure_page()
+        self.assertTrue(opened.ok, opened.detail)
+        self.assertEqual(fake.token_clicks[0], "menu_growth")
+        self.assertNotIn("avatar", fake.token_clicks)
+        self.assertIn("go_btn", fake.token_clicks)
+        self.assert_headless(fake.calls)
+
+    def test_ensure_page_waits_for_menu_to_render(self):
+        fake = FakeDesktop(card="other", menu_delay=2, dialog=False)
+        g = self.growth(fake)
+        opened = g.ensure_page()
+        self.assertTrue(opened.ok, opened.detail)
+        self.assertEqual(fake.token_clicks[:2], ["avatar", "menu_growth"])
+        self.assertIn("go_btn", fake.token_clicks)
+        self.assert_headless(fake.calls)
 
     def test_ensure_page_via_avatar_menu_when_card_not_growth(self):
         fake = FakeDesktop(card="fuel", fuel_label="今日已领取", dialog=False)

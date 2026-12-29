@@ -366,6 +366,7 @@ class _AxClient:
         self.app = str(desk.get("app", "WorkBuddy"))
         self.session = str(desk.get("agent_desktop_session") or "buddy-checkin")
         self.login_wait_sec = float(desk.get("login_wait_sec", 0))
+        self.menu_wait = float(desk.get("menu_wait_sec", 2.5))
         self.screenshot_dir = Path(screenshot_dir or desk.get(
             "screenshot_dir", "~/.local/share/buddy-web-checkin/screenshots")).expanduser()
         self.runner = runner or subprocess.run
@@ -400,6 +401,20 @@ class _AxClient:
         if code:
             return f"{prefix}: {code}: {msg}"
         return prefix
+
+    def wait_for(self, pred: Callable[["_AxClient"], bool],
+                 timeout: float | None = None, interval: float = 0.35) -> bool:
+        """轮询 snapshot 直到 pred(self) 命中（点击菜单后 UI 出现有延迟，固定 sleep 会漏）。
+
+        命中时 self.nodes 为最新快照；超时返回 False 且 self.nodes 保留最后一次快照。
+        """
+        deadline = time.time() + (self.menu_wait if timeout is None else timeout)
+        while True:
+            if self.snapshot() and pred(self):
+                return True
+            if time.time() >= deadline:
+                return False
+            self.sleep(interval)
 
     # ---- 底层 CLI -----------------------------------------------------------
     def _run(self, *args: str, timeout: int = 40) -> dict:
@@ -637,25 +652,28 @@ class AgentDesktopSigner(_AxClient, DesktopAdapter):
 
         # B) 头像菜单 →「Buddy加油站 …」
         if self.snapshot():
-            av = self._avatar()
-            if av is not None:
-                r = self.click_ref(av.ref)
-                if r.ok:
-                    self.sleep(0.9)
-                    if self.snapshot():
-                        item = next((n for n in self.nodes
-                                     if n.role == "button" and n.ref
-                                     and "Buddy加油站" in _norm(n.text)
-                                     and _norm(n.text) != FUEL_CARD_TITLE), None)
-                        if item is not None:
-                            r2 = self.click_ref(item.ref)
-                            if r2.ok:
-                                self.sleep(0.9)
-                                if self.snapshot():
-                                    btn = self._action_button()
-                                    if btn is not None:
-                                        return True, btn, "via avatar menu"
+            item = self._fuel_menu_item()  # 菜单可能已经开着：直接读，再点头像会把它收起
+            if item is None:
+                av = self._avatar()
+                if av is not None:
+                    r = self.click_ref(av.ref)
+                    if r.ok:
+                        self.sleep(0.2)
+                        if self.wait_for(lambda s: s._fuel_menu_item() is not None):
+                            item = self._fuel_menu_item()
+            if item is not None:
+                r2 = self.click_ref(item.ref)
+                if r2.ok:
+                    self.sleep(0.2)
+                    if self.wait_for(lambda s: s._action_button() is not None):
+                        return True, self._action_button(), "via avatar menu"
         return False, None, "fuel card action button not found"
+
+    def _fuel_menu_item(self) -> AxNode | None:
+        return next((n for n in self.nodes
+                     if n.role == "button" and n.ref
+                     and "Buddy加油站" in _norm(n.text)
+                     and _norm(n.text) != FUEL_CARD_TITLE), None)
 
     def _dialog_present(self) -> bool:
         return self.find_node(lambda n: n.role == "dialog" and "成长计划" in n.text) is not None
@@ -932,6 +950,12 @@ class AgentDesktopGrowth(_AxClient):
                 return True
         return False
 
+    def _growth_menu_item(self) -> AxNode | None:
+        return next((n for n in self.nodes
+                     if n.role == "button" and n.ref
+                     and _norm(n.text).startswith("成长计划")
+                     and len(_norm(n.text)) > 4), None)
+
     def _open_once(self) -> tuple[str, str]:
         """走一次入口（立即前往 → 成长计划标题 → 头像菜单）。
 
@@ -950,34 +974,35 @@ class AgentDesktopGrowth(_AxClient):
             if title is not None:
                 r = self.click_ref(title.ref)
                 if r.ok:
-                    self.sleep(0.8)
-                    if self._try_go_button():
-                        return "ready", "成长计划"
+                    self.sleep(0.2)
+                    if self.wait_for(lambda s: s.find_button("立即前往") is not None):
+                        if self._try_go_button():
+                            return "ready", "成长计划"
                     if self._dialog_open():
                         return "shell", "成长计划"
 
         # C) 头像菜单 →「成长计划 连登抽取 Buddy 周边」
         if not self._dialog_open() and self.snapshot():
-            av = self._avatar()
-            if av is not None:
-                r = self.click_ref(av.ref)
-                if r.ok:
-                    self.sleep(0.9)
-                    if self.snapshot():
-                        item = next((n for n in self.nodes
-                                     if n.role == "button" and n.ref
-                                     and _norm(n.text).startswith("成长计划")
-                                     and len(_norm(n.text)) > 4), None)
-                        if item is not None:
-                            r2 = self.click_ref(item.ref)
-                            if r2.ok:
-                                self.sleep(1.0)
-                                if self._try_go_button():
-                                    return "ready", "growth-menu"
-                                if self._dialog_open() and self._wait_dialog_ready(self.ready_wait):
-                                    return "ready", "growth-menu"
-                                if self._dialog_open():
-                                    return "shell", "growth-menu"
+            item = self._growth_menu_item()  # 菜单可能已经开着
+            if item is None:
+                av = self._avatar()
+                if av is not None:
+                    r = self.click_ref(av.ref)
+                    if r.ok:
+                        self.sleep(0.2)
+                        if self.wait_for(lambda s: s._growth_menu_item() is not None):
+                            item = self._growth_menu_item()
+            if item is not None:
+                r2 = self.click_ref(item.ref)
+                if r2.ok:
+                    self.sleep(0.3)
+                    if self.wait_for(lambda s: s.find_button("立即前往") is not None):
+                        if self._try_go_button():
+                            return "ready", "growth-menu"
+                    if self._dialog_open() and self._wait_dialog_ready(self.ready_wait):
+                        return "ready", "growth-menu"
+                    if self._dialog_open():
+                        return "shell", "growth-menu"
         return "no_entry", ""
 
     def _open_page(self) -> ActionResult:
