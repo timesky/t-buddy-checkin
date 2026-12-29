@@ -479,8 +479,22 @@ def cmd_install_launchd(cfg: dict, args: argparse.Namespace) -> int:
     log_path = config.expand("~/.local/share/buddy-web-checkin/daemon.log")
     log_path.parent.mkdir(parents=True, exist_ok=True)
     load_now = bool(getattr(args, "load", False))
-    res = launchd.install_daemon(ROOT, log_path, do_bootstrap=load_now)
+    # agent-desktop 通道：launchd 主进程用专门启动器，TCC 授权（辅助功能/屏幕录制）
+    # 才能稳定绑定到 bin/buddy-checkin-daemon 上（详见 launcher/daemon_launcher.c）。
+    launcher = None
+    if use_agent_desktop(cfg):
+        lp = launchd.daemon_launcher_path(ROOT)
+        if lp.exists():
+            launcher = lp
+        else:
+            print(f"[install] 警告：agent-desktop 通道需要启动器 {lp}（不存在），"
+                  "先运行 scripts/build-daemon-launcher.sh；本次仍按 /bin/sh 写入")
+    res = launchd.install_daemon(ROOT, log_path, do_bootstrap=load_now, launcher=launcher)
     print(f"[install] wrote {res['path']} (mode {res['mode']})")
+    if launcher:
+        print(f"[install] 启动器 {launcher}：TCC 授权绑定在它身上")
+        print("          系统设置 → 隐私与安全性 → 辅助功能（macOS 27：设备控制与数据访问）"
+              "与 屏幕录制，点 + 添加它（不是 python，也不是 agent-desktop）")
     if load_now:
         boot = res.get("bootstrap") or {}
         if boot.get("ok"):

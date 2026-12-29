@@ -17,7 +17,7 @@
 | 客户端版本 | 结论 | 依据 |
 |---|---|---|
 | **≥ 5.11.0** | ✅ 支持，实测基线 **5.11.3** | 客户端内置成长中心 + 左下角「Buddy加油站」浮层，五个任务齐全 |
-| **≥ 5.14.1** | ✅ 需切 agent-desktop 通道 | 客户端封锁 CDP（`remote-debugging-port` 失效）；配置 `[desktop].engine="agent-desktop"` + `[growth].engine="agent-desktop"`，依赖 `agent-desktop` CLI 与辅助功能/录屏授权（`tools/node_modules/.bin/agent-desktop`） |
+| **≥ 5.14.1** | ✅ 需切 agent-desktop 通道 | 客户端封锁 CDP（`remote-debugging-port` 失效）；配置 `[desktop].engine="agent-desktop"` + `[growth].engine="agent-desktop"`，依赖 `agent-desktop` CLI。**TCC 授权（辅助功能 + 屏幕录制）绑定在 daemon 启动器 `bin/buddy-checkin-daemon` 上**（launchd 责任进程，见 `launcher/daemon_launcher.c`；终端手跑则给终端授权）。`install-launchd` 自动改写 plist 用启动器 |
 | 5.13.2 及更早 | ✅ 继续 CDP 通道 | `engine` 保持默认 `cdp` / `browser`，无需改动 |
 | 5.10.x | ❌ 不支持 | 官方更新日志里没有公开的 5.10，也未实测，按不支持处理 |
 | **≤ 5.9.x** | ❌ 不支持 | 成长中心还是**网页版活动中心**：CDP 的 target 列表里看不到 `type=iframe` 的 growth-center，也没有「Buddy加油站」浮层。两条通道都不存在 |

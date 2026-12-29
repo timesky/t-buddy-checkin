@@ -649,6 +649,69 @@ class CliTests(unittest.TestCase):
             self.assertNotIn("launchctl bootstrap", text)
 
 
+class DaemonLauncherTests(unittest.TestCase):
+    """agent-desktop 通道下 daemon plist 走专门的启动器（TCC 授权绑定在它身上）。"""
+
+    def test_render_daemon_uses_launcher_when_given(self):
+        import plistlib
+        from buddy_checkin import launchd
+
+        data = plistlib.loads(launchd.render_daemon(
+            "/repo", "/tmp/x.log", launcher="/repo/bin/buddy-checkin-daemon").encode())
+        self.assertEqual(data["ProgramArguments"],
+                         ["/repo/bin/buddy-checkin-daemon", "daemon"])
+        self.assertEqual(data["WorkingDirectory"], "/repo")
+        self.assertTrue(data["RunAtLoad"])
+        self.assertTrue(data["KeepAlive"])
+
+    def test_render_daemon_default_keeps_sh(self):
+        import plistlib
+        from buddy_checkin import launchd
+
+        data = plistlib.loads(launchd.render_daemon("/repo", "/tmp/x.log").encode())
+        self.assertEqual(data["ProgramArguments"][:2], ["/bin/sh", "/repo/run.sh"])
+
+    def test_install_launchd_agent_desktop_uses_launcher(self):
+        import argparse
+        import contextlib
+        import io
+        import plistlib
+        from buddy_checkin import cli, launchd
+
+        cfg = copy.deepcopy(config.DEFAULTS)
+        cfg["desktop"]["engine"] = "agent-desktop"
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"HOME": td}):
+            fake = Path(td) / "bin" / "buddy-checkin-daemon"
+            fake.parent.mkdir(parents=True)
+            fake.write_text("x")
+            with patch.object(launchd, "daemon_launcher_path", return_value=fake), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                rc = cli.cmd_install_launchd(cfg, argparse.Namespace())
+            plist = Path(td) / "Library/LaunchAgents/com.local.buddy-web-checkin.plist"
+            data = plistlib.loads(plist.read_text(encoding="utf-8").encode())
+            self.assertEqual(rc, 0)
+            self.assertEqual(data["ProgramArguments"], [str(fake), "daemon"])
+
+    def test_install_launchd_agent_desktop_without_launcher_falls_back(self):
+        import argparse
+        import contextlib
+        import io
+        import plistlib
+        from buddy_checkin import cli, launchd
+
+        cfg = copy.deepcopy(config.DEFAULTS)
+        cfg["desktop"]["engine"] = "agent-desktop"
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"HOME": td}):
+            missing = Path(td) / "bin" / "missing-launcher"
+            with patch.object(launchd, "daemon_launcher_path", return_value=missing), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                rc = cli.cmd_install_launchd(cfg, argparse.Namespace())
+            plist = Path(td) / "Library/LaunchAgents/com.local.buddy-web-checkin.plist"
+            data = plistlib.loads(plist.read_text(encoding="utf-8").encode())
+            self.assertEqual(rc, 0)
+            self.assertEqual(data["ProgramArguments"][:2], ["/bin/sh", str(cli.ROOT / "run.sh")])
+
+
 class FreeModelGuardTests(unittest.TestCase):
     """依赖 WorkBuddy 必须在免费模型下运行：缺确认则拒绝执行。"""
 

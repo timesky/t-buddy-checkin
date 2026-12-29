@@ -51,6 +51,16 @@
   交叉验证失败照旧 pending + 强制重签 + `retry_after=10800`。
 - **兼容性**：5.14.1+ 用 agent-desktop 通道；5.13.2 及更早继续 `engine=cdp`（CDP 通道
   代码未动）。复测全测 253 项通过。
+- **实测坑 5（TCC 授权归属，2026-12-29 晚）**：macOS 把辅助功能/屏幕录制授权记在
+  **责任进程**上。旧 plist 是 `/bin/sh run.sh daemon` → exec python3.11，责任进程成了
+  Homebrew 的 python 解释器：给 `agent-desktop` 本体授权**对 daemon 无效**（子进程继承
+  的是 python 的责任身份），给 python 授权又随 brew 升级换路径/cdhash 失效且范围过宽。
+  → 新增 C 启动器 `launcher/daemon_launcher.c`（构建为 `bin/buddy-checkin-daemon`，
+  `scripts/build-daemon-launcher.sh`）：作为 launchd 主进程 fork 出 `run.sh daemon`，
+  自己常驻转发信号；agent-desktop 模式下 `install-launchd` 自动改用它启动，TCC 授权
+  只需绑定这一个稳定可执行文件（辅助功能 + 屏幕录制各加一条；**重编启动器后 cdhash
+  变化需重新授权**）。诊断证据（daemon 真实上下文）：python 进程 `AXIsProcessTrusted=False`、
+  子进程 `agent-desktop permissions` 报 `accessibility: denied`。
 
 ## 2026-12-23 · 主窗口 tab 编号洗牌：动态识别替代硬编码 t1
 

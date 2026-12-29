@@ -24,6 +24,8 @@ from typing import Any
 DAEMON_LABEL = "com.local.buddy-web-checkin"
 CDP_ENV_LABEL = "com.local.workbuddy-cdp-env"
 ENV_KEY = "WORKBUDDY_REMOTE_DEBUGGING_PORT"
+# agent-desktop 通道下 daemon 的启动器（TCC 授权绑定在它身上，见 launcher/daemon_launcher.c）
+LAUNCHER_REL = Path("bin") / "buddy-checkin-daemon"
 
 
 def launch_agents_dir() -> Path:
@@ -41,12 +43,20 @@ def cdp_env_plist_path() -> Path:
 # --------------------------------------------------------------------------
 # 渲染
 # --------------------------------------------------------------------------
+def daemon_launcher_path(repo_root: str | Path) -> Path:
+    return Path(repo_root) / LAUNCHER_REL
+
+
 def render_daemon(repo_root: str | Path, log_path: str | Path,
-                  free_model: bool = True) -> str:
+                  free_model: bool = True, launcher: str | Path | None = None) -> str:
     script = Path(repo_root) / "run.sh"
+    if launcher:
+        program = [str(launcher), "daemon"]
+    else:
+        program = ["/bin/sh", str(script), "daemon"]
     payload: dict[str, Any] = {
         "Label": DAEMON_LABEL,
-        "ProgramArguments": ["/bin/sh", str(script), "daemon"],
+        "ProgramArguments": program,
         "WorkingDirectory": str(repo_root),
         "RunAtLoad": True,
         "KeepAlive": True,
@@ -169,9 +179,10 @@ def install_cdp_env(port: int, *, do_bootstrap: bool = False) -> dict:
 
 
 def install_daemon(repo_root: str | Path, log_path: str | Path, *,
-                   do_bootstrap: bool = False) -> dict:
+                   do_bootstrap: bool = False,
+                   launcher: str | Path | None = None) -> dict:
     path = daemon_plist_path()
-    info = write_plist(path, render_daemon(repo_root, log_path))
+    info = write_plist(path, render_daemon(repo_root, log_path, launcher=launcher))
     result: dict[str, Any] = {"ok": True, **info}
     if do_bootstrap:
         res = bootstrap(DAEMON_LABEL, path)
