@@ -1568,16 +1568,18 @@ class GrowthBrowser:
                 # 兑换后必须复核：奖励项应变成「已兑换」或从可兑列表消失，
                 # 只凭「点到了按钮」不算成功（否则账本会记成 done 而其实没兑）。
                 ver = self.read_state()
-                if target in unlocked_exchange_reward_labels(ver.get("buttons")):
-                    # 可能弹出确认框（如「补登卡已满，仍要兑换？」）：继续兑换，
-                    # 因为同一档位还有积分/能量/抽奖券可拿。
-                    conf = next((_norm(b.get("t", "")) for b in ver.get("buttons", [])
-                                 if not b.get("dis")
-                                 and _norm(b.get("t", "")) in EXCHANGE_CONFIRM_LABELS), None)
-                    if conf:
-                        self._click_text(conf)
-                        time.sleep(1.0)
-                        ver = self.read_state()
+                # 二次确认弹层（2026-12-30 远端 5.13.2 实测）：点「兑换」后档位
+                # 按钮整个换成「取消 / 继续兑换」，target 已不在列表里；不能拿
+                # "target 还在" 当是否弹确认的判据，看到确认按钮就直接点继续
+                # （补登卡/补签卡已满时同档位仍有积分/能量/抽奖券）。
+                conf = next((_norm(b.get("t", "")) for b in ver.get("buttons", [])
+                             if not b.get("dis")
+                             and _norm(b.get("t", "")) in EXCHANGE_CONFIRM_LABELS
+                             and _norm(b.get("t", "")) != target), None)
+                if conf:
+                    self._click_text(conf)
+                    time.sleep(1.0)
+                    ver = self.read_state()
                 after_unlocked = unlocked_exchange_reward_labels(ver.get("buttons"))
                 consumed = len(after_unlocked) < len(unlocked)
                 self._close_dialog()

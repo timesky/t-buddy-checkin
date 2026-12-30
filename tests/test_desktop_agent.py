@@ -110,6 +110,7 @@ class FakeDesktop:
             "exchange_confirm": False,
             "pending_reward": None,
             "confirm_label": "继续兑换",
+            "exchange_confirm_hide_reward": False,  # True: 确认框替换掉档位按钮（真机行为）
             "fail_clicks": [],
             "shell": False,           # True = dialog 在但 AX 只剩空壳（无 webarea 子树）
             "shell_left": 0,          # 接下来 N 次打开弹窗都只给空壳（模拟 5.14.1 抽风）
@@ -214,9 +215,13 @@ class FakeDesktop:
             nodes.append(self._n("statictext", "选择奖励", "选择奖励"))
             nodes.append(self._n("statictext", "入门档", "入门档"))
             if s["exchange_rewards"]:
-                for i, lbl in enumerate(s["exchange_rewards"]):
-                    nodes.append(self._n("button", lbl, token=f"reward_{i}"))
+                # 真机 5.13.2：点「兑换」后原档位按钮会被「取消 / 继续兑换」替换
+                if not (s.get("exchange_confirm") and s.get("exchange_confirm_hide_reward")):
+                    for i, lbl in enumerate(s["exchange_rewards"]):
+                        nodes.append(self._n("button", lbl, token=f"reward_{i}"))
                 if s["exchange_confirm"]:
+                    if s.get("exchange_confirm_hide_reward"):
+                        nodes.append(self._n("button", "取消", token="exchange_cancel"))
                     nodes.append(self._n("button", s["confirm_label"], token="exchange_ok"))
             else:
                 nodes += [
@@ -343,6 +348,9 @@ class FakeDesktop:
             idx = s.get("pending_reward")
             if idx is not None and 0 <= idx < len(s["exchange_rewards"]):
                 s["exchange_rewards"].pop(idx)
+            s["pending_reward"] = None
+        elif tok == "exchange_cancel":
+            s["exchange_confirm"] = False
             s["pending_reward"] = None
         elif tok and tok.startswith("reward_"):
             idx = int(tok.split("_")[1])
@@ -839,6 +847,20 @@ class GrowthTests(_Base):
         self.assertTrue(res[0].ok, res[0].detail)
         self.assertTrue(res[0].data.get("consumed"), res[0].data)
         self.assertIn("exchange_ok", fake.token_clicks)
+        self.assertEqual(fake.state["exchange_rewards"], [])
+        self.assert_headless(fake.calls)
+
+    def test_exchange_confirm_dialog_replaces_reward_button(self):
+        """真机 5.13.2 实测：点「兑换」后原档位按钮消失，只剩「取消 / 继续兑换」。"""
+        fake = FakeDesktop(dialog=False, exchange_rewards=["兑换"],
+                           exchange_confirm_mode=True, confirm_label="继续兑换",
+                           exchange_confirm_hide_reward=True)
+        g = self.growth(fake)
+        res = g.claim_exchanges()
+        self.assertTrue(res[0].ok, res[0].detail)
+        self.assertTrue(res[0].data.get("consumed"), res[0].data)
+        self.assertIn("exchange_ok", fake.token_clicks)
+        self.assertNotIn("exchange_cancel", fake.token_clicks)
         self.assertEqual(fake.state["exchange_rewards"], [])
         self.assert_headless(fake.calls)
 

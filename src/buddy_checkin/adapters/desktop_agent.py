@@ -2072,8 +2072,19 @@ class AgentDesktopGrowth(_AxClient):
                     results.append(ActionResult(False, "exchange", "milestone: snapshot failed after click",
                                                 {"kind": kind, "key": key}))
                     continue
-                if any(_norm(n.text) == _norm(target.text)
-                       for n in self._subpage_unlocked_rewards()):
+                # 点击「兑换」后弹二次确认框（补登卡/补签卡已满时）：
+                # 真机实测原档位按钮会整个被「取消 / 继续兑换」替换，
+                # 所以不能只靠「档位还在」判断，看到确认按钮就点继续。
+                conf = next((n for n in self.nodes
+                             if n.role == "button" and n.ref and not n.disabled
+                             and _norm(n.text) in EXCHANGE_CONFIRM_LABELS
+                             and _norm(n.text) != _norm(target.text)), None)
+                if conf is not None:
+                    self.click_ref(conf.ref)
+                    self.sleep(1.0)
+                    self.snapshot()
+                elif any(_norm(n.text) == _norm(target.text)
+                         for n in self._subpage_unlocked_rewards()):
                     # 档位还在 → 可能弹了确认框（补登卡已满等）：继续兑换，拿积分/抽奖券
                     self._click_exchange_confirm()
                 after_unlocked = self._subpage_unlocked_rewards()

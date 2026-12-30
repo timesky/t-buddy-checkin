@@ -132,6 +132,41 @@ class ExchangeDoesNotTouchGiftTests(unittest.TestCase):
         self.assertEqual(results[0].data.get("state"), "pending")
         self.assertEqual(clicked, [])
 
+    def test_full_card_confirm_dialog_is_claimed(self):
+        """真机 5.13.2 实测：点「兑换」后原按钮消失，弹层换成「取消 / 继续兑换」。"""
+        gb = GrowthBrowser(_cfg())
+        gb.ensure_page = lambda: ActionResult(True, "growth_open", "open", {})
+        gb._close_dialog = lambda: False
+        gb.close_page = lambda attempts=2: True
+        base = [{"t": "派猫猫旅行", "dis": True}, {"t": "兑换奖励", "dis": False}]
+        rewards = base + [
+            {"t": "已兑换", "dis": True, "aria": "本月已兑换"},
+            {"t": "已兑换", "dis": True, "aria": "本月已兑换"},
+            {"t": "兑换", "dis": False, "aria": ""},
+        ]
+        confirm = base + [{"t": "取消", "dis": False}, {"t": "继续兑换", "dis": False}]
+        done = base + [{"t": "已兑换", "dis": True, "aria": "本月已兑换"}] * 3
+        states = [
+            {"state": "idle", "remaining_sec": None, "raw": "兑换奖励", "buttons": base},
+            {"state": "idle", "remaining_sec": None, "raw": "选择奖励", "buttons": rewards},
+            {"state": "idle", "remaining_sec": None, "raw": "补登卡已满", "buttons": confirm},
+            {"state": "idle", "remaining_sec": None, "raw": "选择奖励", "buttons": done},
+        ]
+        gb.read_state = lambda: states.pop(0) if states else {
+            "state": "idle", "remaining_sec": None, "raw": "", "buttons": done}
+        clicked: list[str] = []
+
+        def fake_click(text, *_a, **_k):
+            clicked.append(text)
+            return True, text
+
+        gb._click_text = fake_click
+        results = gb.claim_exchanges()
+        self.assertIn("继续兑换", clicked, "确认弹层必须点「继续兑换」")
+        self.assertNotIn("取消", clicked)
+        self.assertTrue(any("milestone claimed" in r.detail for r in results),
+                        [r.detail for r in results])
+
     def test_lottery_and_blindbox_still_exchanged(self):
         """没弹层时抽奖/盲盒本来就是独立可兑项，不能被这次收紧误伤。"""
         gb = GrowthBrowser(_cfg())
