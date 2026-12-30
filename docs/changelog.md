@@ -11,6 +11,23 @@
 
 只记「行为/判据发生变化」和「踩过的坑」，不记纯重构。
 
+## 2026-12-30 · 远端实测：兑换确认弹层（取消 / 继续兑换）+ 半渲染误判 done 修复
+
+- **补登卡满强制兑换实测（远端 5.13.2）**：点奖励档位「兑换」后，弹层会把原档位按钮
+  **整个替换**成「取消 / 继续兑换」（不是确认按钮追加在原按钮旁边）。旧判据
+  `target in 可兑列表` 因此永远为假 → 每轮报 `milestone click had no effect: 兑换`。
+  现在看到确认按钮（`EXCHANGE_CONFIRM_LABELS` 且非 target）就直接点继续：实测点「继续兑换」
+  后三档全部变「已兑换」，`抽奖(1)` 到账；AX 通道（≥5.14.1）同步修复。
+- **半渲染不再误判 done**：成长中心 iframe 未渲染完（`state=unknown`、0 个按钮）时，
+  兑换曾返回 ok `nothing exchangeable`、抽奖曾返回 ok `no lottery ticket`，把任务记成
+  终态并静默一整天。现在两者在页面不可读时一律 pending 重试。
+- **踩坑**：WorkBuddy 重启后令牌未就绪期间，`_reload_iframe()` 可能把 iframe 刷成
+  `{"error":"invalid or expired login credential"}` 整页 JSON；此时读到的状态全空，
+  等客户端登录态就绪后从入口重新打开即恢复（不是凭证真的失效）。
+- **远端重启后 CDP 恢复条件**：WorkBuddy 若先于 `com.local.workbuddy-cdp-env` 启动，
+  不会带 `--remote-debugging-port`（18488 退回内部服务返回 `{"ok":false,"error":"Not Found"}`），
+  需要重启一次 WorkBuddy 客户端。
+
 ## 2026-12-30 · 通道自动识别 + 补登卡已满仍强制兑换 + 依赖必装/自动安装
 
 - **通道自动选择**：`[desktop].engine` 默认 `auto`，按 WorkBuddy 客户端版本自动判定：
