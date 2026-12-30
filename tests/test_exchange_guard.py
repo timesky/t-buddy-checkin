@@ -19,7 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from buddy_checkin.adapters.base import ActionResult  # noqa: E402
 from buddy_checkin.adapters.growth_browser import (  # noqa: E402
     GrowthBrowser,
+    is_claimable_exchange_reward,
     is_exchange_reward,
+    unlocked_exchange_reward_labels,
 )
 
 # 5.11.2 主面板实测按钮
@@ -59,6 +61,29 @@ class ExchangeRewardLabelTests(unittest.TestCase):
     def test_claimed_and_locked_items_are_rejected(self):
         for label in ("已兑换", "已领取 50 积分", "还差 3 天", "本月已兑换", "补签 11-01"):
             self.assertFalse(is_exchange_reward(label))
+
+
+class FullMakeupCardStillClaimableTests(unittest.TestCase):
+    """补登卡/补签卡持有量已满时，同档奖励还有积分/能量/抽奖券：仍须可兑。"""
+
+    def test_full_card_prompt_buttons_are_claimable(self):
+        for label in ("补登卡已满，仍要兑换", "补签卡已满，继续兑换",
+                      "补登卡已达上限，仍要兑换", "已达上限", "兑换"):
+            self.assertTrue(is_claimable_exchange_reward(label), label)
+
+    def test_claimed_locked_or_panel_buttons_stay_rejected(self):
+        for label in ("本月已兑换", "已兑换", "还差 3 天", "领取礼物", "抽奖(2)",
+                      "派猫猫旅行", "关闭", "返回", "奖品", "查看活动规则"):
+            self.assertFalse(is_claimable_exchange_reward(label), label)
+
+    def test_unlocked_labels_include_full_card_prompt(self):
+        buttons = [
+            {"t": "本月已兑换", "dis": True},
+            {"t": "还差 17 天解锁奖励", "dis": True},
+            {"t": "补登卡已满，仍要兑换", "dis": False},
+            {"t": "关闭", "dis": False},
+        ]
+        self.assertEqual(unlocked_exchange_reward_labels(buttons), ["补登卡已满，仍要兑换"])
 
 
 class ExchangeDoesNotTouchGiftTests(unittest.TestCase):

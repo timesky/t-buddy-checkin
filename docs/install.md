@@ -31,13 +31,23 @@ git clone git@github.com:timesky/t-buddy-checkin.git
 cd buddy-web-checkin
 ```
 
-## 2. npm 依赖
+## 2. 装第三方依赖（一键）
+
+```bash
+bash scripts/setup.sh
+```
+
+`setup.sh` 会检查 node/npm、在 `tools/` 下 `npm install`、复制 `config.example.toml` 为
+`config.toml`（已存在则不动）并跑 `deps check`。想手动来也可以：
 
 ```bash
 cd tools && npm install && cd ..
 ```
 
-会装 `agent-browser`（必需，跨 webContents 聚合快照/点击）与 `agent-desktop`（WorkBuddy ≥ 5.14.1 必需，AX 通道；≤ 5.13.2 用 CDP 时可不用）。
+`agent-browser` 与 `agent-desktop` **都是必需依赖**（`tools/package.json` 已列全，一次装齐）：
+前者用于 ≤5.13.2 的 CDP 通道（跨 webContents 聚合快照/点击），后者用于 ≥5.14.1 的
+agent-desktop（AX）通道。**`./run.sh` 发现缺依赖会自动尝试 `npm install`**——即使忘了这步，
+首次运行也会自动补装；没有 npm 时会给安装指引（Node ≥ 22）。
 
 ## 3. 配置
 
@@ -50,10 +60,10 @@ cp config.example.toml config.toml
 
 | 配置 | 什么时候改 |
 |---|---|
+| `[desktop].engine` | **默认 `auto`，不用改**：按 WorkBuddy 版本自动选通道（≥5.14.1 → agent-desktop，≤5.13.2 → CDP）。仅排查时显式写 `"agent-desktop"` / `"cdp"` 覆盖 |
 | `[growth].open_labels` | 侧栏入口文案不同（`no growth entry found in client` 时） |
-| `[growth].cdp_port` | 固定端口（一般不用动，端口是自适应的） |
+| `[growth].cdp_port` | 固定端口（一般不用动，端口是自适应的；仅 CDP 通道用） |
 | `[growth].close_page_after_action` | 想让技能打开过的成长中心页面留着（默认 `true`，即用完关掉） |
-| `[desktop]` 段 | 只有用可选件 `agent-desktop` 兜底时才需要 |
 
 ## 4. 开 CDP 调试端口（≤ 5.13.2 必做一次）
 
@@ -81,23 +91,26 @@ cp config.example.toml config.toml
 ## 5. 验证
 
 ```bash
-./run.sh deps check      # 客户端版本 / Python / node / agent-browser / CDP / 可选件
+./run.sh deps check      # 客户端版本 / Python / node / agent-browser / agent-desktop / CDP（仅 CDP 通道必需）
 ./run.sh inspect         # targets 里应有 iframe growth-center，并打印签到服务端状态
 ```
 
-`deps check` 全绿长这样（6 项，`agent-desktop` 显示「可选-未装」也不影响使用）：
+`deps check` 全绿长这样（6 项，`agent-browser` 与 `agent-desktop` 都是必需项）：
 
 ```
-  [OK       ] WorkBuddy 客户端 v5.11.3
-       客户端 5.11.3 在支持范围内（≥5.11.0，实测基线 5.11.3）
+  [OK       ] WorkBuddy 客户端 v5.13.2
+       客户端 5.13.2 在支持范围内（≥5.11.0，实测基线 5.11.3）
   [OK       ] Python v3.11.15
   [OK       ] node v22.22.2
   [OK       ] agent-browser v0.42.0
+  [OK       ] agent-desktop v1.2.0
   [OK       ] WorkBuddy CDP
        已连通（端口来源 active_file）
-  [OK       ] agent-desktop v1.2.0
 ✅ 所有必需依赖就绪，可以运行 ./run.sh once / daemon。
 ```
+
+> ≥ 5.14.1 自动走 agent-desktop 通道时，`WorkBuddy CDP` 一项显示为可选（不需要调试端口），
+> 其余 5 项仍必需。
 
 `inspect` 里确认这几项再算装好：
 
@@ -117,15 +130,17 @@ BUDDY_FREE_MODEL=1 ./run.sh once
 读无障碍树 + 窗口定向截图，**不抢焦点、不移动光标、不激活窗口**，你照常用电脑。
 macOS 要求调用方拿到 **辅助功能** 与 **屏幕录制** 两项授权，步骤见下。
 
-### 6.1 切配置、编 daemon 启动器
+### 6.1 配置：不用手动切（auto）、编 daemon 启动器
 
-`config.toml` 里打开通道（`config.example.toml` 有注释样例）：
+`config.toml` 默认 `[desktop] engine = "auto"`：`run.sh inspect` / `status` 会打印
+「通道判定」，例如 `auto：客户端 5.14.2 ≥ 5.14.1 封锁 CDP → agent-desktop`，无需手改配置。
+只有排查时才需要显式指定 `engine`（显式值会覆盖自动判定）：
 
 ```toml
 [desktop]
-engine = "agent-desktop"
-[growth]
-engine = "agent-desktop"
+engine = "auto"           # 默认；≥5.14.1 → agent-desktop，≤5.13.2 → CDP
+# engine = "agent-desktop"  # 排查用：强制 AX 通道
+# engine = "cdp"            # 排查用：强制 CDP 通道
 ```
 
 然后：

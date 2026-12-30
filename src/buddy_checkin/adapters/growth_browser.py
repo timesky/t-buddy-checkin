@@ -103,6 +103,51 @@ def is_exchange_reward(label: str) -> bool:
     return any(k in t for k in ("领取", "兑换"))
 
 
+# 兑换子页「选择奖励」里的可兑档位判定（比 is_exchange_reward 宽一点）：
+# 补登卡/补签卡持有量已满时，档位按钮文案可能变成「补登卡已满，继续兑换」之类，
+# 但同档奖励还有积分、能量、抽奖券 —— 仍然必须兑换，不能因为补签卡满就跳过。
+# 这里单独给兑换子页用，主面板过滤仍走保守的 is_exchange_reward。
+EXCHANGE_REWARD_SKIP = (
+    "还差", "未解锁", "已领取", "已兑换", "已兑完", "本月已兑", "本月已领",
+    "兑换完毕", "暂不可兑", "领取礼物", "抽奖", "盲盒", "派猫猫", "旅行",
+    "查看活动规则", "关闭", "返回", "奖品", "Close", "Minimize", "Full Screen",
+)
+EXCHANGE_FULL_CARD_MARKERS = ("补登卡", "补签卡", "补登", "补签", "已达上限", "已满")
+
+# 点击兑换后可能出现的二次确认按钮（如「补登卡已满，仍要兑换？」→「继续兑换」）
+EXCHANGE_CONFIRM_LABELS = (
+    "确认兑换", "继续兑换", "仍要兑换", "强制兑换", "确定兑换",
+    "确认", "确定", "继续", "仍要",
+)
+
+
+def is_claimable_exchange_reward(label: str) -> bool:
+    """兑换子页内的可兑档位（含「补登卡已满仍继续兑换」的提示按钮）。"""
+    t = _norm(label)
+    if not t:
+        return False
+    if any(k in t for k in EXCHANGE_REWARD_SKIP):
+        return False
+    if is_exchange_reward(t):
+        return True
+    return any(k in t for k in EXCHANGE_FULL_CARD_MARKERS)
+
+
+def unlocked_exchange_reward_labels(buttons: list[dict] | None) -> list[str]:
+    """CDP read_state 的 buttons 里，当前可兑的奖励档位文案（含补登卡已满仍可兑）。"""
+    out: list[str] = []
+    for b in buttons or []:
+        if b.get("dis"):
+            continue
+        aria = str(b.get("aria") or "")
+        if "还差" in aria or "已兑换" in aria:
+            continue
+        t = b.get("t", "")
+        if is_claimable_exchange_reward(t):
+            out.append(_norm(t))
+    return out
+
+
 def _auto_close(method: Callable) -> Callable:
     """任务级收尾：最外层方法结束后关掉本次自己打开的弹窗。
 
@@ -1495,13 +1540,7 @@ class GrowthBrowser:
             after = self.read_state()
 
             if kind == "milestone":
-                unlocked = [
-                    _norm(b.get("t", "")) for b in after.get("buttons", [])
-                    if not b.get("dis")
-                    and is_exchange_reward(b.get("t", ""))
-                    and "还差" not in str(b.get("aria") or "")
-                    and "已兑换" not in str(b.get("aria") or "")
-                ]
+                unlocked = unlocked_exchange_reward_labels(after.get("buttons"))
                 if not unlocked:
                     self._close_dialog()
                     no_more = next((m for m in EXCHANGE_NO_MORE_MARKERS if m in after["raw"]), None)
@@ -1518,13 +1557,17 @@ class GrowthBrowser:
                 # 兑换后必须复核：奖励项应变成「已兑换」或从可兑列表消失，
                 # 只凭「点到了按钮」不算成功（否则账本会记成 done 而其实没兑）。
                 ver = self.read_state()
-                after_unlocked = [
-                    _norm(b.get("t", "")) for b in ver.get("buttons", [])
-                    if not b.get("dis")
-                    and is_exchange_reward(b.get("t", ""))
-                    and "还差" not in str(b.get("aria") or "")
-                    and "已兑换" not in str(b.get("aria") or "")
-                ]
+                if target in unlocked_exchange_reward_labels(ver.get("buttons")):
+                    # 可能弹出确认框（如「补登卡已满，仍要兑换？」）：继续兑换，
+                    # 因为同一档位还有积分/能量/抽奖券可拿。
+                    conf = next((_norm(b.get("t", "")) for b in ver.get("buttons", [])
+                                 if not b.get("dis")
+                                 and _norm(b.get("t", "")) in EXCHANGE_CONFIRM_LABELS), None)
+                    if conf:
+                        self._click_text(conf)
+                        time.sleep(1.0)
+                        ver = self.read_state()
+                after_unlocked = unlocked_exchange_reward_labels(ver.get("buttons"))
                 consumed = len(after_unlocked) < len(unlocked)
                 self._close_dialog()
                 if not ok2 and any(m in str(click_label) + target for m in EXCHANGE_NO_MORE_MARKERS):

@@ -1,6 +1,7 @@
 # 复制为 config.toml 后按需修改。时间口径统一北京时间。
-# 运行时链路：agent-browser + WorkBuddy 客户端 CDP 调试端口（默认 9222）。
-# 零第三方 Python 包；npm 依赖只有 agent-browser（必需）与 agent-desktop（可选兜底）。
+# 通道自动选择（[desktop].engine = "auto"）：WorkBuddy ≤5.13.2 走 CDP 调试端口，
+# ≥5.14.1（封锁 CDP）走 agent-desktop（AX 语义点击）。
+# 零第三方 Python 包；npm 依赖 agent-browser 与 agent-desktop（均必需；bash scripts/setup.sh 一键装齐）。
 #
 # 前置条件（详细兼容矩阵见 docs/compatibility.md）：
 #   - WorkBuddy 客户端 >= 5.11.0（实测 5.11.3）。<= 5.9.x 的成长中心是网页版活动
@@ -15,10 +16,14 @@ state_db = "~/.local/share/buddy-web-checkin/state.sqlite3"
 log_level = "INFO"
 
 [desktop]
-# 签到走主窗口左下角「Buddy加油站」浮层（adapters/fuel_card.py），不经桌面端。
-# 本段仅保留 agent-desktop（可选 AX 兜底），不参与日常流程。
-# 注意 TCC 授权绑「实际启动它的 App」（如 iTerm/Terminal），需先把该 App 加入
-# 系统设置→隐私与安全性→辅助功能（macOS 27+ 设备控制和数据访问）。
+# 签到走主窗口左下角「Buddy加油站」浮层，不经桌面端。
+# 通道自动选择：auto = 按 WorkBuddy 版本判定——≥5.14.1 走 agent-desktop（AX，
+# 客户端封锁了 CDP），≤5.13.2 走 CDP。无需手工切换；排查时可显式写
+# "agent-desktop" 或 "cdp" 覆盖。
+engine = "auto"
+# agent-desktop（AX）兜底：TCC 授权绑「实际启动它的 App」（终端里跑是终端 App；
+# 后台 daemon 是启动器 bin/buddy-checkin-daemon），需加入系统设置→隐私与安全性→
+# 辅助功能（macOS 27+ 设备控制和数据访问）与录屏与系统录音。详见 docs/install.md §6。
 agent_desktop_bin = "node_modules/.bin/agent-desktop"
 agent_desktop_session = "buddy-checkin"
 # 检测到登录/验证码：0=只自动截图+报告不阻塞；>0=等待人工登录的秒数。
@@ -53,7 +58,7 @@ max_claims_per_run = 20
 # 派遣实际时长每次不同（页面只提示 1~4 小时），每次从「旅行倒计时 HH:MM:SS」读真实剩余秒数
 [growth]
 enabled = true
-# 唯一实现：browser = GrowthBrowser（CDP + DOM 级点击）
+# 旧字段（保留兼容）：通道由 [desktop].engine = "auto" 按版本自动选择
 engine = "browser"
 # WorkBuddy 客户端调试端口。这只是**回退值**：运行时优先跟随客户端自报的
 # DevToolsActivePort 与 gui 域环境变量，被占用会自动换端口（ports.py）。

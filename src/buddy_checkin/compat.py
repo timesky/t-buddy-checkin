@@ -38,6 +38,15 @@ TESTED_VERSION = "5.11.3"
 # 明确不支持的最后一档：5.9.x 及更早 = 网页版活动中心
 LAST_UNSUPPORTED_TEXT = "5.9.x"
 
+# 通道分界：5.14.1 起客户端封锁 CDP（remote-debugging-port 失效），
+# 改走 agent-desktop（macOS 辅助功能 / AX 语义点击）。5.13.2 及更早仍用 CDP。
+AGENT_DESKTOP_MIN_VERSION = (5, 14, 1)
+CDP_MAX_TEXT = "5.13.2"
+
+# engine 配置取值：auto（默认：按客户端版本自动选通道）| 显式指定
+AX_ENGINE_NAMES = ("agent-desktop", "agent_desktop", "ax-desktop")
+CDP_ENGINE_NAMES = ("cdp", "browser", "agent-browser")
+
 # 官方「历史版本下载」页：公开渠道最新只到 5.9.3，仅作「怎么查版本」参考，
 # 不要拿它当下载入口给新人。
 DOWNLOAD_PAGE = "https://www.workbuddy.cn/docs/workbuddy/Download-History"
@@ -164,6 +173,63 @@ def check(version: str | None) -> dict:
         "message": f"客户端 {pretty} 在支持范围内（≥{MIN_VERSION_TEXT}，实测基线 {TESTED_VERSION}）",
         "action": "",
     }
+
+
+def default_engine(version: str | None) -> str:
+    """按客户端版本选默认通道：≥5.14.1 → agent-desktop；否则 CDP。
+
+    读不到版本时保守返回 CDP（旧行为），可在配置里显式 engine 覆盖。
+    """
+    parsed = parse(version)
+    if parsed is not None and parsed >= AGENT_DESKTOP_MIN_VERSION:
+        return "agent-desktop"
+    return "cdp"
+
+
+def channel_mode(cfg: dict) -> str:
+    """配置里的通道模式："agent-desktop" / "cdp" / "auto"。
+
+    判定顺序：
+      1. ``[desktop].engine`` 或 ``[growth].engine`` 显式写 agent-desktop → AX
+      2. ``[desktop].engine`` 显式写 cdp/browser → CDP（旧配置兼容）
+      3. 其余（未写 / auto）→ auto，由 :func:`is_agent_desktop` 按版本判定
+    """
+    d = cfg.get("desktop", {}) or {}
+    g = cfg.get("growth", {}) or {}
+    de = str(d.get("engine") or "auto").strip().lower()
+    ge = str(g.get("engine") or "").strip().lower()
+    if de in AX_ENGINE_NAMES or ge in AX_ENGINE_NAMES:
+        return "agent-desktop"
+    if de in CDP_ENGINE_NAMES:
+        return "cdp"
+    return "auto"
+
+
+def is_agent_desktop(cfg: dict, version: str | None = None) -> bool:
+    """是否走 agent-desktop（AX）通道；auto 时按 WorkBuddy 版本自动判定。"""
+    mode = channel_mode(cfg)
+    if mode != "auto":
+        return mode == "agent-desktop"
+    if version is None:
+        from . import ports
+
+        version = ports.client_version()
+    return default_engine(version) == "agent-desktop"
+
+
+def channel_text(cfg: dict, version: str | None = None) -> str:
+    """给 status / inspect 用的一行通道说明（含 auto 判定依据）。"""
+    mode = channel_mode(cfg)
+    if mode != "auto":
+        return f"显式配置 engine={mode}（{cfg.get('desktop', {}).get('engine') or cfg.get('growth', {}).get('engine')}）"
+    if version is None:
+        from . import ports
+
+        version = ports.client_version()
+    eng = default_engine(version)
+    if eng == "agent-desktop":
+        return f"auto：客户端 {version} ≥ {'.'.join(map(str, AGENT_DESKTOP_MIN_VERSION))} 封锁 CDP → agent-desktop"
+    return f"auto：客户端 {version or '未知'} ≤ {CDP_MAX_TEXT} → CDP"
 
 
 def machine_arch() -> str:

@@ -7,7 +7,7 @@ description: 独立运行 WorkBuddy 每日活跃（签到）校验、签到礼�
 
 这是一个**可作为独立服务执行的 CLI 技能**：运行时不依赖 WorkBuddy agent / 模型 / 在线 API，调度器是自带的标准库 `heapq`，状态在 SQLite，由 macOS LaunchAgent 直接拉起常驻进程。
 
-**所有自动化操作都走 CDP**：`agent-browser` 打开客户端侧栏里的成长中心，`tools/cdp_client.mjs` 直连成长中心 iframe 做 DOM 级读取与点击。旧的 CuaDriver / AX 通道已整体移除（`adapters/desktop.py`、`adapters/growth.py` 已删除），`agent-desktop` 仅作可选兜底、不参与日常流程。
+**通道自动选择**（`[desktop].engine = "auto"`，默认）：WorkBuddy ≤5.13.2 走 **CDP**（`agent-browser` 打开客户端侧栏里的成长中心，`tools/cdp_client.mjs` 直连 iframe 做 DOM 级读取与点击）；≥5.14.1 客户端封锁 CDP，自动走 **agent-desktop**（macOS 辅助功能 / AX 语义点击，严格 headless）。两条通道都不抢焦点、不动光标。
 
 操作对象依赖 WorkBuddy **5.11+**：成长中心是客户端内嵌页面，客户端需带调试端口启动（`scripts/launch-workbuddy-debug.sh` 一键完成）。
 
@@ -41,8 +41,8 @@ description: 独立运行 WorkBuddy 每日活跃（签到）校验、签到礼�
 ## 安装第三方依赖（安装 / 重新拉取技能时必跑）
 
 ```bash
-cd tools && npm install && cd ..    # agent-browser（必需）+ agent-desktop（可选）
-./run.sh deps check                 # 六项：客户端版本 / Python / node / agent-browser / WorkBuddy CDP / agent-desktop
+bash scripts/setup.sh               # 一键：npm install + config.toml + deps check（./run.sh 缺依赖也会自动安装）
+./run.sh deps check                 # 六项：客户端版本 / Python / node / agent-browser / agent-desktop / WorkBuddy CDP
 ```
 
 | 依赖 | 必需 | 说明 |
@@ -50,9 +50,9 @@ cd tools && npm install && cd ..    # agent-browser（必需）+ agent-desktop�
 | WorkBuddy ≥ 5.11.0 | ✅ | 提供内嵌成长中心 + 左下角浮层；≤5.9.x 不支持 |
 | Python ≥ 3.11 | ✅ | 标准库 tomllib / sqlite3 / zoneinfo |
 | node ≥ 22 | ✅ | 跑 `tools/cdp_client.mjs`（CDP 桥，用全局 `WebSocket`） |
-| agent-browser | ✅ | 跨 webContents 聚合快照/点击，打开成长中心 |
-| WorkBuddy CDP 端口 | ✅ | 端口自适应（跟随客户端自报的 `DevToolsActivePort`）；缺失时 `ports negotiate --apply` + 重启客户端 |
-| agent-desktop | 可选 | AX 兜底，需给启动它的 App 授权辅助功能 |
+| agent-browser | ✅ | 跨 webContents 聚合快照/点击，打开成长中心（CDP 通道） |
+| agent-desktop | ✅ | ≥5.14.1 的 AX 通道引擎；`npm install` 一并装齐；daemon 需给启动器 `bin/buddy-checkin-daemon` 授辅助功能 + 录屏，终端手跑给终端授权 |
+| WorkBuddy CDP 端口 | 仅 ≤5.13.2 | 端口自适应（跟随客户端自报的 `DevToolsActivePort`）；缺失时 `ports negotiate --apply` + 重启客户端；≥5.14.1 自动走 AX 不需要 |
 
 CDP 端口是全新安装最容易漏的一步：客户端**不认** `--remote-debugging-port` 启动参数，只认环境变量，且端口被占时没有任何回退。先 `./run.sh ports status` 看全貌（它会把每个候选端口的归属标出来），需要换端口用 `./run.sh ports negotiate --apply`，再重启客户端；`install-launchd` 会把端口写进登录项，避免重启电脑后失效。
 

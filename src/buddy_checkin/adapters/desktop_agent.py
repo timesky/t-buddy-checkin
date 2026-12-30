@@ -57,7 +57,9 @@ from .base import ActionResult, DesktopAdapter
 from .growth_browser import (
     COUNTDOWN_RE,
     DISPATCH_EXHAUSTED_MARKERS,
+    EXCHANGE_CONFIRM_LABELS,
     EXCHANGE_NO_MORE_MARKERS,
+    is_claimable_exchange_reward,
     is_exchange_reward,
 )
 from ..timeutil import day_key
@@ -1983,9 +1985,27 @@ class AgentDesktopGrowth(_AxClient):
             t = _norm(n.text)
             if "还差" in t or "已兑换" in t:
                 continue
-            if is_exchange_reward(t):
+            if is_claimable_exchange_reward(t):
                 out.append(n)
         return out
+
+    def _click_exchange_confirm(self) -> bool:
+        """兑换后若弹出确认框（如「补登卡已满，仍要兑换？」），点确认继续。
+
+        补登卡/补签卡持有量已满不影响同档位里的积分、能量、抽奖券发放，
+        所以这里必须继续兑换而不是探测到上限就放弃。
+        """
+        if not self.snapshot():
+            return False
+        btn = next((n for n in self.nodes
+                    if n.role == "button" and n.ref and not n.disabled
+                    and _norm(n.text) in EXCHANGE_CONFIRM_LABELS), None)
+        if btn is None:
+            return False
+        r = self.click_ref(btn.ref)
+        self.sleep(1.0)
+        self.snapshot()
+        return r.ok
 
     @_ax_auto_close
     def claim_exchanges(self, claimed_before: Callable[[str], bool] | None = None) -> list[ActionResult]:
@@ -2052,6 +2072,10 @@ class AgentDesktopGrowth(_AxClient):
                     results.append(ActionResult(False, "exchange", "milestone: snapshot failed after click",
                                                 {"kind": kind, "key": key}))
                     continue
+                if any(_norm(n.text) == _norm(target.text)
+                       for n in self._subpage_unlocked_rewards()):
+                    # 档位还在 → 可能弹了确认框（补登卡已满等）：继续兑换，拿积分/抽奖券
+                    self._click_exchange_confirm()
                 after_unlocked = self._subpage_unlocked_rewards()
                 consumed = len(after_unlocked) < before_n
                 self._close_subpage()

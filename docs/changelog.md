@@ -11,6 +11,21 @@
 
 只记「行为/判据发生变化」和「踩过的坑」，不记纯重构。
 
+## 2026-12-30 · 通道自动识别 + 补登卡已满仍强制兑换 + 依赖必装/自动安装
+
+- **通道自动选择**：`[desktop].engine` 默认 `auto`，按 WorkBuddy 客户端版本自动判定：
+  ≥5.14.1 → agent-desktop（AX，CDP 已被封锁）；≤5.13.2 → CDP。`status` / `inspect`
+  打印「通道判定」（如 `auto：客户端 5.14.2 ≥ 5.14.1 封锁 CDP → agent-desktop`）。
+  显式 `agent-desktop` / `cdp` 仍可覆盖；`[growth].engine="agent-desktop"` 旧写法继续生效。
+- **兑换（两条通道）**：补登卡/补签卡持有量已满时，奖励档位按钮文案可能变化（如
+  「补登卡已满，仍要兑换」）或点击后弹确认框；现在这类档位仍判为可兑并自动点确认继续，
+  不再因为补签卡满而跳过同档的积分、能量、抽奖券。
+- **依赖必装 + 开箱即用**：`agent-browser`（CDP）与 `agent-desktop`（AX）都列为必需依赖；
+  新增 `scripts/setup.sh` 一键安装（npm install + 生成 config.toml + deps check）；
+  `./run.sh` 发现缺 npm 依赖自动 `npm install`；`deps check` 在 auto→AX 模式下不再把
+  CDP 端口算作必需项，`agent-desktop` 缺失会判红。
+- 实测（12-30）：本机 5.14.2 自动选中 agent-desktop；`once` 五任务终态。
+
 ## 2026-12-30 · TCC 授权落地：daemon 经启动器实测跑通 + 安装教程补授权步骤
 
 - **实测结果**：给 `bin/buddy-checkin-daemon` 加进「辅助功能」与「录屏与系统录音」列表后

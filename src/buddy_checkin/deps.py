@@ -1,18 +1,20 @@
 """第三方依赖的检查与安装引导。
 
-当前运行时链路（2026-11-12 起）：**agent-browser + WorkBuddy 客户端 CDP**。
+两条运行时通道（``[desktop].engine = "auto"`` 按 WorkBuddy 版本自动选）：
 
-  - 成长中心是客户端内嵌的 OOPIF，必须通过 CDP 连接才能做 DOM 级操作
-  - 打开页面入口（侧栏「成长计划」→「立即前往」）靠 agent-browser 的跨
-    webContents 聚合 snapshot/click
-  - 客户端需带 WORKBUDDY_REMOTE_DEBUGGING_PORT 环境变量启动，才会暴露调试端口
+  - ≤ 5.13.2（CDP）：agent-browser 打开成长中心页面 + 客户端调试端口
+    （WORKBUDDY_REMOTE_DEBUGGING_PORT）直连内嵌 iframe 做 DOM 级操作
+  - ≥ 5.14.1（agent-desktop，AX）：客户端封锁 CDP；用 agent-desktop 做
+    macOS 辅助功能语义点击（严格 headless，不抢焦点/不动光标）
 
-必需依赖：WorkBuddy 客户端 ≥5.11（5.9.x 是网页版活动中心，不支持）、
-Python ≥3.11、node ≥22、agent-browser、客户端调试端口。
-可选依赖：agent-desktop（AX 兜底，不参与日常流程）。
+必需依赖（两条通道共用，npm install 一次装齐）：
+  WorkBuddy 客户端 ≥5.11、Python ≥3.11、node ≥22、agent-browser、agent-desktop。
+按通道变化的一项：
+  - CDP 通道额外要求客户端调试端口（WorkBuddy CDP）
+  - AX 通道要求把启动方（终端 App / daemon 启动器）加入辅助功能与录屏授权
 
-旧的 CuaDriver / AX 通道已整体移除，不再列为依赖。
-安装技能时由 agent 先跑 `./run.sh deps check`；缺失只在真实执行时才暴露。
+零第三方 Python 包（只用标准库）。安装技能时由 agent 先跑 `./run.sh deps check`；
+`./run.sh` 在 npm 依赖缺失时会尝试自动 `npm install`（scripts/setup.sh 可一键装齐）。
 """
 
 from __future__ import annotations
@@ -162,8 +164,8 @@ def agent_browser_dep(cfg: dict) -> dict:
 
 
 def cdp_dep(cfg: dict) -> dict:
-    """WorkBuddy 客户端调试端口：CDP 链路的运行前提。"""
-    from . import ports
+    """WorkBuddy 客户端调试端口：仅 CDP 通道（≤5.13.2）的运行前提。"""
+    from . import compat, ports
     from .adapters.growth_browser import GrowthBrowser
 
     g = cfg.get("growth", {}) or {}
@@ -172,6 +174,7 @@ def cdp_dep(cfg: dict) -> dict:
     gb = GrowthBrowser(cfg)
     alive = gb.available()
     blocked = gb.block[0] if gb.block else None
+    ax = compat.is_agent_desktop(cfg)
     note = "客户端暴露的 DevTools 端口；未开启时无法读取成长中心页面"
     if alive:
         note = f"已连通（端口来源 {source}）"
@@ -181,11 +184,13 @@ def cdp_dep(cfg: dict) -> dict:
     elif not alive:
         note = ("客户端未暴露调试端口。先跑 ./run.sh ports status；"
                 "需要写端口时用 ./run.sh ports negotiate --apply，再重启客户端")
+    if ax:
+        note = f"当前走 agent-desktop（AX）通道，不需要 CDP 端口（{compat.channel_text(cfg)}）"
     return {
         "name": "WorkBuddy CDP",
         "kind": "runtime-port",
-        "required": True,
-        "critical": True,
+        "required": not ax,
+        "critical": not ax,
         "present": alive,
         "version": None,
         "path": f"127.0.0.1:{port}",
@@ -198,7 +203,9 @@ def cdp_dep(cfg: dict) -> dict:
 
 
 def agent_desktop_dep(cfg: dict) -> dict:
-    """agent-desktop（可选）：AX 兜底工具，严格 headless 不抢焦点/光标。"""
+    """agent-desktop（必需）：WorkBuddy ≥5.14.1 封锁 CDP 后的 AX 通道引擎。"""
+    from . import compat
+
     desk = cfg.get("desktop", {}) or {}
     configured = desk.get("agent_desktop_bin") or "node_modules/.bin/agent-desktop"
     local = PROJECT_ROOT / "tools" / configured
@@ -206,38 +213,44 @@ def agent_desktop_dep(cfg: dict) -> dict:
         _which(Path(configured).name) if not Path(configured).is_absolute()
         else Path(configured) if Path(configured).exists() else None
     )
+    note = "AX 通道引擎（≥5.14.1 必用，自动选择）；仍建议与 agent-browser 一起装齐"
+    if not (compat.is_agent_desktop(cfg)):
+        note = "CDP 通道下用不到，但 npm install 会一并安装（≥5.14.1 升级后自动启用）"
     return {
         "name": "agent-desktop",
         "kind": "npm-tool",
-        "required": False,
-        "critical": False,
+        "required": True,
+        "critical": True,
         "present": resolved is not None,
         "version": _try_version(resolved, "--version") if resolved else None,
         "path": str(resolved) if resolved else str(local),
         "install": (
-            "cd <项目>/tools && npm install；再把「启动它的 App」加入 "
-            "系统设置→隐私与安全性→辅助功能（macOS 27+ 设备控制和数据访问）"
+            "cd <项目>/tools && npm install（或直接运行 ./run.sh，缺依赖会自动安装）；"
+            "≥5.14.1 还要把启动方加入「系统设置→隐私与安全性→辅助功能（macOS 27+ 设备控制与数据访问）」"
+            "与「录屏与系统录音」：终端里跑给终端授权，daemon 给 bin/buddy-checkin-daemon 授权（docs/install.md §6）"
         ),
-        "note": "可选 AX 兜底（CDP 不可达时人工排查用），不参与日常流程",
+        "note": note,
     }
 
 
 def collect(cfg: dict) -> list[dict]:
-    # 顺序 = 排查顺序：先看业务前提（客户端版本），再看运行时，最后看端口与可选件
+    # 顺序 = 排查顺序：先看业务前提（客户端版本），再看运行时，最后看通道依赖
     return [
         client_version_dep(cfg),
         python_dep(),
         node_dep(),
         agent_browser_dep(cfg),
-        cdp_dep(cfg),
         agent_desktop_dep(cfg),
+        cdp_dep(cfg),
     ]
 
 
 def evaluate(cfg: dict) -> dict:
     deps = collect(cfg)
     required_missing = [d for d in deps if d["required"] and not d["present"]]
-    optional_missing = [d for d in deps if not d["required"] and not d["present"]]
+    # CDP 端口在 AX 通道下按通道跳过（不是缺失的可选件），不计入 optional_missing
+    optional_missing = [d for d in deps
+                        if not d["required"] and not d["present"] and d.get("kind") != "runtime-port"]
     from . import compat
 
     return {
@@ -252,7 +265,9 @@ def evaluate(cfg: dict) -> dict:
 
 
 def install(cfg: dict) -> int:
-    print("[deps] 运行前提：WorkBuddy 客户端 ≥ 5.11 + node ≥ 22 + agent-browser + CDP 端口。\n")
+    print("[deps] 必需：WorkBuddy 客户端 ≥ 5.11 + Python ≥ 3.11 + node ≥ 22 + "
+          "agent-browser + agent-desktop（npm 依赖缺失时 ./run.sh 会自动 npm install，"
+          "或运行 bash scripts/setup.sh 一键装齐）。\n")
     for d in collect(cfg):
         status = "已就绪" if d["present"] else "缺失"
         print(f"  - {d['name']} [{status}]")
@@ -275,11 +290,18 @@ def cmd_deps(cfg: dict, args: Any) -> int:
         return 0
     print("== buddy-web-checkin 依赖检查 ==")
     for d in report["dependencies"]:
-        flag = "OK" if d["present"] else ("MISSING" if d["required"] else "可选-未装")
+        if d["present"]:
+            flag = "OK"
+        elif d["required"]:
+            flag = "MISSING"
+        elif d.get("kind") == "runtime-port":
+            flag = "按通道跳过"   # AX 通道不需要 CDP 端口
+        else:
+            flag = "可选-未装"
         ver = f" v{d['version']}" if d.get("version") else ""
         print(f"  [{flag:9}] {d['name']}{ver}")
         print(f"       {d['note']}")
-        if not d["present"]:
+        if not d["present"] and (d["required"] or d.get("kind") != "runtime-port"):
             print("       ↓ 处理方式")
             for line in str(d["install"]).splitlines():
                 print(f"       {line}")

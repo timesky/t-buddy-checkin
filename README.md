@@ -20,11 +20,16 @@
 
 ---
 
-全部操作走 **CDP**：直连 WorkBuddy 客户端内嵌的成长中心页面做 DOM 级操作 ——
-**不激活窗口、不移动光标、不抢鼠标键盘**，你照常用电脑。
+两条通道**自动选择**（`[desktop].engine = "auto"`，默认）：
 
-零第三方 Python 包（只用标准库 `tomllib` / `sqlite3` / `zoneinfo`）；npm 侧只有
-`agent-browser`（必需）与 `agent-desktop`（可选）。
+- **≤ 5.13.2**：走 **CDP**，直连 WorkBuddy 客户端内嵌的成长中心页面做 DOM 级操作；
+- **≥ 5.14.1**：客户端封锁 CDP，自动改走 **agent-desktop（macOS 辅助功能 / AX）** 语义点击。
+
+两条通道都**不激活窗口、不移动光标、不抢鼠标键盘**，你照常用电脑；成长中心弹窗用完即关。
+
+零第三方 Python 包（只用标准库 `tomllib` / `sqlite3` / `zoneinfo`）；npm 侧两个依赖都是**必需**：
+`agent-browser`（CDP 通道）与 `agent-desktop`（≥ 5.14.1 的 AX 通道）。`bash scripts/setup.sh`
+一键装齐（`./run.sh` 发现缺依赖也会自动 `npm install`）。
 
 ## 一眼看懂
 
@@ -40,7 +45,8 @@
 
 | 客户端版本 | 结论 |
 |---|---|
-| **≥ 5.11.0**（实测基线 5.11.3） | ✅ 支持 |
+| **≥ 5.14.1** | ✅ 自动走 **agent-desktop（AX）** 通道（daemon 需给启动器授权，见安装文档 §6） |
+| **≥ 5.11.0 ~ 5.13.2**（实测基线 5.11.3） | ✅ 自动走 **CDP** 通道 |
 | 5.10.x | ❌ 未公开、未实测 |
 | **≤ 5.9.x** | ❌ 不支持：成长中心还是**网页版活动中心**，客户端里没有内嵌成长中心和「Buddy加油站」浮层 |
 
@@ -48,8 +54,8 @@
 > 两条可用路径（客户端内「检查更新」/ 官方 CDN 直链）见
 > **[兼容性文档](docs/compatibility.md)**。
 
-**其余硬依赖**：macOS 12+、Python ≥ 3.11、Node **≥ 22**、agent-browser、
-客户端**已登录且主窗口不关**、界面为**简体中文**（50+ 处按中文文案定位）。
+**其余硬依赖**：macOS 12+、Python ≥ 3.11、Node **≥ 22**、npm 依赖 `agent-browser` 与
+`agent-desktop`（均必需）、客户端**已登录且主窗口不关**、界面为**简体中文**（50+ 处按中文文案定位）。
 完整清单与「不满足会怎样」见 [docs/compatibility.md §3](docs/compatibility.md#3-其余硬依赖)。
 
 ## 快速开始
@@ -57,23 +63,21 @@
 ```bash
 git clone git@github.com:timesky/t-buddy-checkin.git
 cd buddy-web-checkin
-cd tools && npm install && cd ..          # agent-browser（必需）
-cp config.example.toml config.toml        # 默认值可直接跑
+bash scripts/setup.sh                     # 一键：npm install（两个必需依赖）+ 生成 config.toml + deps check
+                                          # （也可手动 cd tools && npm install；./run.sh 缺依赖会自动安装）
 
-./run.sh install-launchd                  # 写 daemon 登录项 + 端口持久化
-./run.sh ports status                     # 没监听就：./scripts/launch-workbuddy-debug.sh
-
+./run.sh install-launchd                  # 写 daemon 登录项（≥5.14.1 先看下方说明）
 ./run.sh deps check                       # 六项全 OK 才算装好
-./run.sh inspect                          # 应看到 [iframe] growth-center + 签到状态
+./run.sh inspect                          # 只读诊断（会自动显示当前通道：CDP 或 agent-desktop）
 BUDDY_FREE_MODEL=1 ./run.sh once          # 跑一轮真实流程
 ```
 
 每一步的期望输出、开机自启、卸载方式见 **[安装文档](docs/install.md)**；
 端口为什么需要单独处理见 **[端口文档](docs/ports.md)**。
 
-> **WorkBuddy ≥ 5.14.1**：客户端已封锁 CDP，改走 agent-desktop（辅助功能 / AX）通道，
-> 安装步骤不同（编 daemon 启动器 + 在系统设置给 `bin/buddy-checkin-daemon` 授「辅助功能」
-> 与「屏幕录制」），见 **[安装文档 §6](docs/install.md)**。
+> **WorkBuddy ≥ 5.14.1**：客户端封锁 CDP，**不用手动改配置**——`engine = "auto"` 会自动走
+> agent-desktop（辅助功能 / AX）通道。daemon 还差两步：编译启动器 + 在系统设置给
+> `bin/buddy-checkin-daemon` 授「辅助功能」与「屏幕录制」，见 **[安装文档 §6](docs/install.md)**。
 
 ## 常用命令
 

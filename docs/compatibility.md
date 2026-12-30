@@ -17,8 +17,8 @@
 | 客户端版本 | 结论 | 依据 |
 |---|---|---|
 | **≥ 5.11.0** | ✅ 支持，实测基线 **5.11.3** | 客户端内置成长中心 + 左下角「Buddy加油站」浮层，五个任务齐全 |
-| **≥ 5.14.1** | ✅ 需切 agent-desktop 通道 | 客户端封锁 CDP（`remote-debugging-port` 失效）；配置 `[desktop].engine="agent-desktop"` + `[growth].engine="agent-desktop"`，依赖 `agent-desktop` CLI。**TCC 授权（辅助功能 + 屏幕录制）绑定在 daemon 启动器 `bin/buddy-checkin-daemon` 上**（launchd 责任进程，见 `launcher/daemon_launcher.c`；终端手跑则给终端授权）。`install-launchd` 自动改写 plist 用启动器 |
-| 5.13.2 及更早 | ✅ 继续 CDP 通道 | `engine` 保持默认 `cdp` / `browser`，无需改动 |
+| **≥ 5.14.1** | ✅ **自动**走 agent-desktop 通道 | 客户端封锁 CDP（`remote-debugging-port` 失效）；`engine="auto"`（默认）按版本自动选 agent-desktop，**无需改配置**，依赖 `agent-desktop` 必装（`npm install` 已含）。**TCC 授权（辅助功能 + 屏幕录制）绑定在 daemon 启动器 `bin/buddy-checkin-daemon` 上**（launchd 责任进程，见 `launcher/daemon_launcher.c`；终端手跑则给终端授权）。`install-launchd` 自动改写 plist 用启动器 |
+| 5.13.2 及更早 | ✅ **自动**走 CDP 通道 | `engine="auto"` 判定为 CDP（≤5.13.2），无需改动 |
 | 5.10.x | ❌ 不支持 | 官方更新日志里没有公开的 5.10，也未实测，按不支持处理 |
 | **≤ 5.9.x** | ❌ 不支持 | 成长中心还是**网页版活动中心**：CDP 的 target 列表里看不到 `type=iframe` 的 growth-center，也没有「Buddy加油站」浮层。两条通道都不存在 |
 
@@ -91,11 +91,14 @@ defaults read /Applications/WorkBuddy.app/Contents/Info.plist CFBundleShortVersi
 | 界面语言 | **简体中文** | 50+ 处按中文文案定位（「成长计划」「立即领取」「兑换」「使用」「抽奖(N)」…），只有成长中心入口可配 `[growth].open_labels`，其余换英文就点不到 |
 | Python | **≥ 3.11** | `tomllib` / `sqlite3` / `zoneinfo` 缺，`run.sh` 直接退出 |
 | Node.js | **≥ 22** | `tools/cdp_client.mjs` 用全局 `WebSocket`，`agent-browser` 自身也声明 `engines.node >= 22`；20/21 上连不上 iframe |
-| agent-browser | `0.42.x`（`cd tools && npm install`） | 打不开成长中心页面 |
-| CDP 调试端口 | 客户端带 `WORKBUDDY_REMOTE_DEBUGGING_PORT` 启动 | `deps check` 报 `WorkBuddy CDP MISSING` |
+| agent-browser | `0.42.x`（`bash scripts/setup.sh` 或 `cd tools && npm install`） | CDP 通道打不开成长中心页面（`./run.sh` 缺依赖会自动 npm install） |
+| agent-desktop | `1.2.x`（同上，**必需依赖**） | ≥5.14.1 的 AX 通道不可用；`deps check` 报 `agent-desktop MISSING` |
+| CDP 调试端口 | 客户端带 `WORKBUDDY_REMOTE_DEBUGGING_PORT` 启动（**仅 ≤5.13.2 CDP 通道需要**） | `deps check` 报 `WorkBuddy CDP MISSING`（≥5.14.1 自动走 AX，不需要端口） |
 | 网络 | 能访问 `workbuddy.cn`（成长中心是服务端数据）；`npm install` 需 registry | 签到状态读不到 / 装不上依赖 |
 | 可写目录 | `~/.local/share/buddy-web-checkin/`、`~/Library/LaunchAgents/` | 账本与登录项写不进去 |
-| 权限 | **不需要 sudo**，也不需要辅助功能/录屏授权（可选件 `agent-desktop` 才需要） | — |
+| 权限 | CDP 通道（≤5.13.2）**不需要任何辅助功能/录屏授权**；≥5.14.1 的 agent-desktop 通道需要把**启动方**（终端里跑：终端 App；daemon：`bin/buddy-checkin-daemon`）加入「辅助功能」与「录屏与系统录音」 | `PERM_DENIED: Accessibility permission not granted`（`docs/install.md §6`） |
+| 依赖安装 | `bash scripts/setup.sh` 一键装齐；或 `./run.sh` 首次运行自动 `npm install` | 缺 npm 依赖时自动安装失败会给出指引 |
+| 可写目录 | `~/.local/share/buddy-web-checkin/`、`~/Library/LaunchAgents/` | 账本与登录项写不进去 |
 
 ## 4. 版本红线是自动的
 

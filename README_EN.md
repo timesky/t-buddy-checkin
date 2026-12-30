@@ -21,12 +21,20 @@ in one idempotent daily ledger, running quietly in the background.
 
 ---
 
-Everything runs over **CDP**: the tool attaches to the Growth Center page embedded in the
-WorkBuddy desktop client and performs DOM-level actions. It never activates a window, never
-moves your cursor and never grabs the keyboard — you can keep using your machine.
+The channel is picked **automatically** (`[desktop].engine = "auto"`, the default):
+
+- **≤ 5.13.2**: **CDP** — DOM-level actions on the Growth Center page embedded in the
+  WorkBuddy desktop client;
+- **≥ 5.14.1**: the client blocks CDP, so the tool switches to **agent-desktop**
+  (macOS Accessibility / AX) semantic clicks automatically.
+
+Neither channel activates a window, moves your cursor or grabs the keyboard — you can keep
+using your machine; growth dialogs opened by the tool are closed when done.
 
 No third-party Python packages (standard library only: `tomllib`, `sqlite3`, `zoneinfo`).
-On the npm side it needs `agent-browser` (required) and optionally `agent-desktop`.
+Both npm dependencies are **required**: `agent-browser` (CDP channel) and `agent-desktop`
+(AX channel for ≥ 5.14.1). `bash scripts/setup.sh` installs everything in one shot (and
+`./run.sh` runs `npm install` automatically when a dependency is missing).
 
 > **Language note**: the WorkBuddy client UI must be **Simplified Chinese** — more than 50
 > selectors are matched by Chinese labels (`成长计划`, `立即领取`, `兑换`, `抽奖(N)`, …).
@@ -51,7 +59,8 @@ On the npm side it needs `agent-browser` (required) and optionally `agent-deskto
 
 | WorkBuddy client | Status |
 |---|---|
-| **≥ 5.11.0** (tested against 5.11.3) | ✅ Supported |
+| **≥ 5.14.1** | ✅ Automatically uses the **agent-desktop (AX)** channel (grant Accessibility to the daemon launcher, see install guide §6) |
+| **≥ 5.11.0 ~ 5.13.2** (tested against 5.11.3) | ✅ Automatically uses the **CDP** channel |
 | 5.10.x | ❌ Not published, not tested |
 | **≤ 5.9.x** | ❌ Unsupported: the Growth Center was still a **web activity page**; the client ships neither the embedded Growth Center nor the floating “Buddy加油站” card |
 
@@ -60,33 +69,33 @@ On the npm side it needs `agent-browser` (required) and optionally `agent-deskto
 > paths (in-app *Check for updates*, or the official CDN installers) are documented in
 > **[docs/compatibility.md](docs/compatibility.md)**.
 
-Other hard requirements: macOS 12+, Python ≥ 3.11, Node **≥ 22**, `agent-browser`, a signed-in
-client whose main window stays open, and a Simplified Chinese UI. Full list, including what
-breaks when a requirement is missing: [docs/compatibility.md §3](docs/compatibility.md#3-其余硬依赖).
+Other hard requirements: macOS 12+, Python ≥ 3.11, Node **≥ 22**, both npm dependencies
+(`agent-browser` and `agent-desktop`), a signed-in client whose main window stays open, and a
+Simplified Chinese UI. Full list, including what breaks when a requirement is missing:
+[docs/compatibility.md §3](docs/compatibility.md#3-其余硬依赖).
 
 ## Quick start
 
 ```bash
 git clone git@github.com:timesky/t-buddy-checkin.git
 cd buddy-web-checkin
-cd tools && npm install && cd ..          # agent-browser (required)
-cp config.example.toml config.toml        # defaults work as-is
+bash scripts/setup.sh                     # npm install (both required deps) + config.toml + deps check
+                                          # (manual: cd tools && npm install; ./run.sh auto-installs too)
 
-./run.sh install-launchd                  # daemon login item + port persistence
-./run.sh ports status                     # nothing listening? run ./scripts/launch-workbuddy-debug.sh
-
+./run.sh install-launchd                  # daemon login item (for ≥ 5.14.1 see the note below)
 ./run.sh deps check                       # all six checks must pass
-./run.sh inspect                          # expect [iframe] growth-center + check-in state
+./run.sh inspect                          # read-only diagnostics (prints the auto-selected channel)
 BUDDY_FREE_MODEL=1 ./run.sh once          # one real end-to-end run
 ```
 
 Step-by-step expectations, auto-start and uninstall: **[docs/install.md](docs/install.md)**.
 Why the debug port needs special handling: **[docs/ports.md](docs/ports.md)**.
 
-> **WorkBuddy ≥ 5.14.1**: CDP is blocked by the client. Switch to the agent-desktop
-> (Accessibility / AX) channel — build the daemon launcher and grant **Accessibility**
-> and **Screen Recording** to `bin/buddy-checkin-daemon` in System Settings.
-> See **[docs/install.md §6](docs/install.md)** (Chinese).
+> **WorkBuddy ≥ 5.14.1**: CDP is blocked by the client. **No config change is needed** —
+> `engine = "auto"` switches to agent-desktop (Accessibility / AX) automatically. For the
+> daemon, build the launcher and grant **Accessibility** and **Screen Recording** to
+> `bin/buddy-checkin-daemon` in System Settings. See
+> **[docs/install.md §6](docs/install.md)** (Chinese).
 
 ## Commands
 

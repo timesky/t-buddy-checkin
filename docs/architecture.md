@@ -26,11 +26,12 @@ CDP 127.0.0.1:9222
 `agent-browser` 负责跨 webContents 找入口（入口按钮不在主 renderer 的 DOM 里，只有它的
 聚合快照能点到）；`cdp_client.mjs` 负责进 iframe 干细活。
 
-### 备选通道：agent-desktop（AX，≥5.14.1 必需）
+### 自动选择的第二条通道：agent-desktop（AX，≥5.14.1）
 
-WorkBuddy 5.14.1 起封锁 CDP（`remote-debugging-port` 不再生效）。此时配置
-`[desktop].engine = "agent-desktop"` 与 `[growth].engine = "agent-desktop"`，
-走 `adapters/desktop_agent.py`（agent-desktop CLI，严格 headless）：
+WorkBuddy 5.14.1 起封锁 CDP（`remote-debugging-port` 不再生效）。`[desktop].engine` 默认 `auto`，
+按客户端版本自动判定（≥5.14.1 → agent-desktop；≤5.13.2 → CDP），无需手改配置；显式
+`engine = "agent-desktop"` / `"cdp"` 可覆盖（`compat.channel_mode` / `compat.is_agent_desktop`）。
+AX 通道走 `adapters/desktop_agent.py`（agent-desktop CLI，严格 headless）：
 
 ```
 agent-desktop snapshot --app WorkBuddy --session buddy-checkin --max-depth 24 --include-bounds
@@ -82,8 +83,8 @@ tools/
   cdp_input.mjs           真实鼠标事件（trusted click）
 ```
 
-零第三方 Python 包（只用 `tomllib` / `sqlite3` / `zoneinfo` 等标准库）；npm 侧只有
-`agent-browser`（必需）与 `agent-desktop`（可选）。
+零第三方 Python 包（只用 `tomllib` / `sqlite3` / `zoneinfo` 等标准库）；npm 侧
+`agent-browser` 与 `agent-desktop` 均为必需（`bash scripts/setup.sh` 一键装齐，`./run.sh` 缺依赖自动 npm install）。
 
 ## 运行时数据
 

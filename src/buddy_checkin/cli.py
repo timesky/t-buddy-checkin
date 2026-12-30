@@ -98,14 +98,11 @@ def cmd_model_check(cfg: dict, args: argparse.Namespace) -> int:
 def use_agent_desktop(cfg: dict) -> bool:
     """是否启用 agent-desktop（AX，严格 headless）通道。
 
-    开关：``[desktop].engine = "agent-desktop"`` 或 ``[growth].engine = "agent-desktop"``。
-    WorkBuddy 5.14.1 起 CDP 被客户端封锁，需切到本通道；默认仍是 CDP（5.13.2 及更早）。
+    ``[desktop].engine = "auto"``（默认）按 WorkBuddy 客户端版本自动选择：
+    ≥5.14.1 封锁 CDP → agent-desktop；≤5.13.2 → CDP。
+    显式写 ``agent-desktop``（desktop/growth 均可）或 ``cdp`` 可覆盖自动判定。
     """
-    d = cfg.get("desktop", {}) or {}
-    g = cfg.get("growth", {}) or {}
-    vals = (d.get("engine"), g.get("engine"))
-    return any(str(v or "").strip().lower() in ("agent-desktop", "agent_desktop", "ax-desktop")
-               for v in vals)
+    return compat.is_agent_desktop(cfg)
 
 
 def build(cfg: dict):
@@ -239,7 +236,7 @@ def cmd_status(cfg: dict, args: argparse.Namespace) -> int:
     print(f"今日(北京时间)      : {config.scrub(state.kv_get('last_checkin_day')) or '未签到'}")
     g = cfg.get("growth", {}) or {}
     if use_agent_desktop(cfg):
-        print("成长中心引擎        : agent-desktop（AX 语义点击，严格 headless，不依赖 CDP）")
+        print(f"成长中心引擎        : agent-desktop（AX 语义点击，严格 headless，不依赖 CDP；{compat.channel_text(cfg)}）")
     else:
         engine = (g.get("engine") or "browser").strip().lower()
         port = g.get("cdp_port", ports.DEFAULT_PORT)
@@ -318,6 +315,7 @@ def _cmd_inspect_ax(cfg: dict) -> int:
     print(f"  客户端版本      : {compat.one_line(ver)}")
     print(f"  版本判定        : {comp['message']}")
     print("  通道            : agent-desktop（严格 headless，AX 语义点击）")
+    print(f"  通道判定        : {compat.channel_text(cfg, ver)}")
     signer = AgentDesktopSigner(cfg)
     res = signer.probe()
     print("\n== AX 快照 ==")
@@ -366,6 +364,7 @@ def cmd_inspect(cfg: dict, args: argparse.Namespace) -> int:
     ver = ports.client_version()
     comp = compat.check(ver)
     print(f"  客户端版本      : {compat.one_line(ver)}")
+    print(f"  通道            : CDP（{compat.channel_text(cfg, ver)}）")
     print(f"  版本判定        : {comp['message']}")
     if not comp["ok"]:
         print(compat.upgrade_text(ver))

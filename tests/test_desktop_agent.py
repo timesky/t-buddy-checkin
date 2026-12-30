@@ -13,6 +13,7 @@ import time
 import unittest
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -105,6 +106,10 @@ class FakeDesktop:
             "toast_day": None,
             "login": False,
             "exchange_rewards": [],
+            "exchange_confirm_mode": False,  # True: 点档位后先弹确认框（补登卡已满等）
+            "exchange_confirm": False,
+            "pending_reward": None,
+            "confirm_label": "继续兑换",
             "fail_clicks": [],
             "shell": False,           # True = dialog 在但 AX 只剩空壳（无 webarea 子树）
             "shell_left": 0,          # 接下来 N 次打开弹窗都只给空壳（模拟 5.14.1 抽风）
@@ -211,6 +216,8 @@ class FakeDesktop:
             if s["exchange_rewards"]:
                 for i, lbl in enumerate(s["exchange_rewards"]):
                     nodes.append(self._n("button", lbl, token=f"reward_{i}"))
+                if s["exchange_confirm"]:
+                    nodes.append(self._n("button", s["confirm_label"], token="exchange_ok"))
             else:
                 nodes += [
                     self._n("button", "本月已兑换", states=["disabled"]),
@@ -331,6 +338,19 @@ class FakeDesktop:
             s["subpage"] = None
         elif tok == "exchange_btn":
             s["subpage"] = "exchange"
+        elif tok == "exchange_ok":
+            s["exchange_confirm"] = False
+            idx = s.get("pending_reward")
+            if idx is not None and 0 <= idx < len(s["exchange_rewards"]):
+                s["exchange_rewards"].pop(idx)
+            s["pending_reward"] = None
+        elif tok and tok.startswith("reward_"):
+            idx = int(tok.split("_")[1])
+            if s.get("exchange_confirm_mode") and not s.get("exchange_confirm"):
+                s["exchange_confirm"] = True
+                s["pending_reward"] = idx
+            elif 0 <= idx < len(s["exchange_rewards"]):
+                s["exchange_rewards"].pop(idx)
         elif tok == "lottery_btn":
             s["subpage"] = "lottery"
         elif tok == "start_btn":
@@ -355,7 +375,7 @@ class FakeDesktop:
                 s["makeup_days"].remove(d)
                 s["cards_balance"] -= 1
             s["toast_day"] = None
-        elif tok and (tok.startswith("reward_") or tok in (
+        elif tok and (tok in (
                 "view_btn", "year_btn", "rules_btn", "prize_btn", "blindbox_btn",
                 "travel_countdown", "scene_btn", "login_btn")):
             pass
@@ -800,6 +820,28 @@ class GrowthTests(_Base):
         self.assertNotIn("exchange_btn", fake.token_clicks)
         self.assert_headless(fake.calls)
 
+    def test_exchange_full_makeup_card_still_claims_reward(self):
+        """补登卡已满时档位按钮文案不再含「兑换」，仍必须继续兑（积分/抽奖券同档）。"""
+        fake = FakeDesktop(dialog=False, exchange_rewards=["补登卡已满，仍要兑换"])
+        g = self.growth(fake)
+        res = g.claim_exchanges()
+        self.assertTrue(res[0].ok, res[0].detail)
+        self.assertTrue(res[0].data.get("consumed"), res[0].data)
+        self.assertEqual(fake.state["exchange_rewards"], [])
+        self.assert_headless(fake.calls)
+
+    def test_exchange_full_card_confirmation_is_accepted(self):
+        """点档位后弹「补登卡已满…仍要兑换？」确认框：自动点确认继续，不放弃。"""
+        fake = FakeDesktop(dialog=False, exchange_rewards=["兑换"],
+                           exchange_confirm_mode=True, confirm_label="仍要兑换")
+        g = self.growth(fake)
+        res = g.claim_exchanges()
+        self.assertTrue(res[0].ok, res[0].detail)
+        self.assertTrue(res[0].data.get("consumed"), res[0].data)
+        self.assertIn("exchange_ok", fake.token_clicks)
+        self.assertEqual(fake.state["exchange_rewards"], [])
+        self.assert_headless(fake.calls)
+
     def test_refresh_display_opens_fresh_and_closes_when_standalone(self):
         fake = FakeDesktop(card="growth", dialog=False)
         g = self.growth(fake)
@@ -890,7 +932,8 @@ class BuildTests(unittest.TestCase):
     def test_build_defaults_to_cdp_growth_browser(self):
         from buddy_checkin import cli
         from buddy_checkin.adapters.growth_browser import GrowthBrowser
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as td, \
+                patch("buddy_checkin.ports.client_version", return_value="5.13.2"):
             cfg_ = {"state_db": f"{td}/state.sqlite3",
                     "growth": {"enabled": True, "cdp_port": 9222}}
             state, desktop, actions = cli.build(cfg_)
@@ -899,6 +942,45 @@ class BuildTests(unittest.TestCase):
                 self.assertIsInstance(actions.growth, GrowthBrowser)
             finally:
                 state.close()
+
+    def test_auto_engine_picks_agent_desktop_on_5_14_1(self):
+        """engine=auto（默认）：客户端 ≥5.14.1 自动走 agent-desktop，无需手改配置。"""
+        from buddy_checkin import cli
+        with tempfile.TemporaryDirectory() as td, \
+                patch("buddy_checkin.ports.client_version", return_value="5.14.1"):
+            cfg_ = {"state_db": f"{td}/state.sqlite3",
+                    "desktop": {"engine": "auto", "agent_desktop_bin": "/fake/x"},
+                    "growth": {"enabled": True, "engine": "browser"}}
+            self.assertTrue(cli.use_agent_desktop(cfg_))
+            state, desktop, actions = cli.build(cfg_)
+            try:
+                self.assertIsInstance(desktop, AgentDesktopSigner)
+                self.assertIsInstance(actions.growth, AgentDesktopGrowth)
+            finally:
+                state.close()
+
+    def test_auto_engine_picks_cdp_on_5_13_2(self):
+        from buddy_checkin import cli
+        from buddy_checkin.adapters.growth_browser import GrowthBrowser
+        with tempfile.TemporaryDirectory() as td, \
+                patch("buddy_checkin.ports.client_version", return_value="5.13.2"):
+            cfg_ = {"state_db": f"{td}/state.sqlite3",
+                    "desktop": {"engine": "auto"},
+                    "growth": {"enabled": True, "engine": "browser", "cdp_port": 9222}}
+            self.assertFalse(cli.use_agent_desktop(cfg_))
+            state, desktop, actions = cli.build(cfg_)
+            try:
+                self.assertIsNone(desktop)
+                self.assertIsInstance(actions.growth, GrowthBrowser)
+            finally:
+                state.close()
+
+    def test_explicit_cdp_engine_overrides_auto(self):
+        from buddy_checkin import cli
+        with patch("buddy_checkin.ports.client_version", return_value="5.14.2"):
+            cfg_ = {"desktop": {"engine": "cdp"}, "growth": {"enabled": True}}
+            self.assertFalse(cli.use_agent_desktop(cfg_))
+            self.assertTrue(cli.use_agent_desktop({"desktop": {"engine": "agent-desktop"}}))
 
     def test_build_switches_to_agent_desktop_channel(self):
         from buddy_checkin import cli

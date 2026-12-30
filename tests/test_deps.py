@@ -54,7 +54,7 @@ class DepsTests(unittest.TestCase):
         names = [d["name"] for d in report["dependencies"]]
         self.assertEqual(
             names,
-            ["WorkBuddy 客户端", "Python", "node", "agent-browser", "WorkBuddy CDP", "agent-desktop"],
+            ["WorkBuddy 客户端", "Python", "node", "agent-browser", "agent-desktop", "WorkBuddy CDP"],
         )
         self.assertNotIn("CuaDriver", names)
         self.assertNotIn("浏览器（任意已装）", names)
@@ -104,15 +104,38 @@ class DepsTests(unittest.TestCase):
         cdp = next(d for d in report["dependencies"] if d["name"] == "WorkBuddy CDP")
         self.assertTrue(cdp["present"])
 
-    def test_agent_desktop_stays_optional(self):
-        """agent-desktop 只作 AX 兜底，任何配置下都不阻断主流程。"""
+    def test_agent_desktop_is_required(self):
+        """agent-desktop 是第三方必装依赖：缺失必须判红（≥5.14.1 的 AX 通道引擎）。"""
         with patch.object(growth_browser.GrowthBrowser, "available", return_value=True), \
-             patch.object(deps, "_which", return_value=None):
+             patch.object(deps, "_which", return_value=None), \
+             patch.object(deps, "PROJECT_ROOT", Path("/nonexistent-root")):
             report = deps.evaluate({"desktop": {"engine": "agent"}, "growth": {"enabled": True}})
         ad = next(d for d in report["dependencies"] if d["name"] == "agent-desktop")
-        self.assertFalse(ad["required"])
-        self.assertFalse(ad["critical"])
-        self.assertNotIn("agent-desktop", report["required_missing"])
+        self.assertTrue(ad["required"])
+        self.assertTrue(ad["critical"])
+        self.assertFalse(ad["present"])
+        self.assertIn("agent-desktop", report["required_missing"])
+
+    def test_auto_ax_mode_does_not_require_cdp(self):
+        """auto 且客户端 ≥5.14.1：CDP 端口不再是必需项（缺失也不阻断）。"""
+        with patch("buddy_checkin.ports.client_version", return_value="5.14.2"), \
+             patch.object(growth_browser.GrowthBrowser, "available", _offline_targets):
+            report = deps.evaluate({"desktop": {"engine": "auto"},
+                                    "growth": {"enabled": True, "cdp_port": 9222}})
+        cdp = next(d for d in report["dependencies"] if d["name"] == "WorkBuddy CDP")
+        self.assertFalse(cdp["required"])
+        self.assertFalse(cdp["critical"])
+        self.assertNotIn("WorkBuddy CDP", report["required_missing"])
+
+    def test_auto_cdp_mode_requires_cdp(self):
+        """auto 且客户端 ≤5.13.2：CDP 端口仍必需。"""
+        with patch("buddy_checkin.ports.client_version", return_value="5.13.2"), \
+             patch.object(growth_browser.GrowthBrowser, "available", _offline_targets):
+            report = deps.evaluate({"desktop": {"engine": "auto"},
+                                    "growth": {"enabled": True, "cdp_port": 9222}})
+        cdp = next(d for d in report["dependencies"] if d["name"] == "WorkBuddy CDP")
+        self.assertTrue(cdp["required"])
+        self.assertIn("WorkBuddy CDP", report["required_missing"])
 
 
 if __name__ == "__main__":
