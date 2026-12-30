@@ -116,6 +116,22 @@ class ExchangeDoesNotTouchGiftTests(unittest.TestCase):
         self.assertTrue(all(r.ok for r in results))
         self.assertTrue(any("no unlocked reward" in r.detail for r in results))
 
+    def test_unreadable_page_is_pending_not_done(self):
+        """页面半渲染/读不到按钮（state=unknown）时不能记成「没有可兑项」。"""
+        gb = GrowthBrowser(_cfg())
+        gb.ensure_page = lambda: ActionResult(True, "growth_open", "open", {})
+        gb._close_dialog = lambda: False
+        gb.close_page = lambda attempts=2: True
+        gb.read_state = lambda: {"state": "unknown", "remaining_sec": None,
+                                 "raw": "", "buttons": []}
+        clicked: list[str] = []
+        gb._click_text = lambda text, *_a, **_k: (clicked.append(text), (True, text))[1]
+        results = gb.claim_exchanges()
+        self.assertFalse(any(r.ok for r in results))
+        self.assertIn("not ready", results[0].detail)
+        self.assertEqual(results[0].data.get("state"), "pending")
+        self.assertEqual(clicked, [])
+
     def test_lottery_and_blindbox_still_exchanged(self):
         """没弹层时抽奖/盲盒本来就是独立可兑项，不能被这次收紧误伤。"""
         gb = GrowthBrowser(_cfg())

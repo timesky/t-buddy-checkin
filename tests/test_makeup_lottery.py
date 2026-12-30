@@ -236,6 +236,13 @@ class LotteryTests(unittest.TestCase):
         self.assertTrue(r.ok)
         self.assertEqual(r.data["state"], "done")
 
+    def test_missing_lottery_button_is_pending_not_done(self):
+        """页面未渲染完找不到「抽奖(N)」按钮时不能当成「没有抽奖券」。"""
+        self.gb.lottery_tickets = lambda st=None: (0, "")
+        r = self.gb.lottery()
+        self.assertFalse(r.ok)
+        self.assertEqual(r.data["state"], "pending")
+
     def test_draws_until_no_ticket_left(self):
         reads = [(2, "抽奖(2)"), (0, "抽奖(0)"), (0, "抽奖(0)")]
         self.gb.lottery_tickets = lambda st=None: reads.pop(0) if reads else (0, "抽奖(0)")

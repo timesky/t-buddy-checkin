@@ -1299,6 +1299,10 @@ class GrowthBrowser:
         self._close_dialog()
         tickets, label = self.lottery_tickets()
         if tickets <= 0:
+            if not label:
+                # 找不到「抽奖(N)」按钮说明页面未渲染完，不能记 done（同兑换守卫）。
+                return ActionResult(False, "lottery", "lottery button not found (page not ready?)",
+                                    {"state": "pending", "tickets": 0})
             return ActionResult(True, "lottery", "no lottery ticket",
                                 {"state": "done", "tickets": 0})
 
@@ -1520,6 +1524,13 @@ class GrowthBrowser:
 
         candidates = self.scan_exchanges(st)
         if not candidates:
+            if st.get("state") == "unknown":
+                # 页面未就绪/半渲染时按钮读不到，不能当成「没有可兑项」记 done
+                # （2026-12-30 远端重启前 13:54 就因此误判 nothing exchangeable）。
+                return [ActionResult(
+                    False, "exchange",
+                    f"growth page not ready: {str(st.get('raw') or st.get('error') or '')[:120]}",
+                    {"state": "pending", "count": 0})]
             self._close_dialog()
             return [ActionResult(True, "exchange", "nothing exchangeable", {"count": 0})]
 
